@@ -49,3 +49,4 @@ CivicLens is built in small milestones. Each feature should be understood, expla
 ## License
 
 License to be decided before public release.
+

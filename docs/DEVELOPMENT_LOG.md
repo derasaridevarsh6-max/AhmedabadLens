@@ -121,3 +121,13 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Git commit: feat: add PostgreSQL complaint schema.
 
 
+
+## Session 5 — 2026-12-04
+
+- Goal: Add the first persistent complaint submission API.
+- Completed: Added request/response validation and `POST /api/v1/complaints`; the route generates a public reference and 24-byte random tracking secret, stores only its SHA-256 hash, optionally stores follow-up contact separately, and writes the initial public status event in the same transaction. Marked the one-time-secret response `Cache-Control: no-store`.
+- Concepts learned: FastAPI dependencies provide a per-request database session; SQLAlchemy commits the complaint and first timeline event atomically; cryptographic random secrets should be hashed before storage.
+- Verification: Python compilation succeeded; OpenAPI lists the new route; `/health/database` returned connected. No request body or tracking secret was logged.
+- Next small step: Connect the report form to this endpoint and show the reference and one-time tracking code after submission.
+- Git commit: feat: add complaint submission API.
+

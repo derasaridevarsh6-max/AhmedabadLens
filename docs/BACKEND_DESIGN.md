@@ -7,7 +7,7 @@
 ## Current implementation progress
 
 - The FastAPI health endpoints are implemented. PostgreSQL configuration, SQLAlchemy models, and the first Alembic migration are in place; revision `c5a31c13c901` has been applied to the local database.
-- PostgreSQL 18 is installed locally and the `civiclens` database has been created. The API now has local settings, a SQLAlchemy engine/session factory, and a database connectivity endpoint. Complaint submission, tracking routes, and admin authentication remain to be implemented.
+- PostgreSQL 18 is installed locally and the `civiclens` database has been created. The API now has local settings, a SQLAlchemy engine/session factory, and a database connectivity endpoint. The complaint submission endpoint is implemented. Private status tracking, admin authentication, and frontend integration remain to be implemented.
 
 ## Learning and technology choices
 
