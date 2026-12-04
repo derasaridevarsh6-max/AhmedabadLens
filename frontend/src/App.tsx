@@ -2,9 +2,46 @@ import { useState, type FormEvent } from "react";
 import "./App.css";
 
 type Page = "home" | "report" | "track";
-type Report = { id: string; code: string; title: string; place: string; category: string };
+type Category = "roads" | "water_drainage" | "waste_cleanliness" | "streetlights" | "other";
+type ComplaintStatus = "submitted" | "under_review" | "in_progress" | "resolved" | "closed";
+type CreateResponse = { reference_code: string; tracking_code: string; status: ComplaintStatus; message: string };
+type TimelineEvent = { from_status: ComplaintStatus | null; to_status: ComplaintStatus; public_message: string; created_at: string };
+type TrackedComplaint = {
+  reference_code: string; category: Category; title: string; description: string;
+  location_text: string; status: ComplaintStatus; created_at: string; updated_at: string;
+  timeline: TimelineEvent[];
+};
+type Submission = CreateResponse & { title: string; place: string; categoryLabel: string };
+type ApiProblem = { detail?: string | { msg?: string }[] };
 
 const categories = ["Roads & sidewalks", "Water & drainage", "Waste & cleanliness", "Streetlights", "Other"];
+const categoryValues: Record<string, Category> = {
+  "Roads & sidewalks": "roads", "Water & drainage": "water_drainage",
+  "Waste & cleanliness": "waste_cleanliness", Streetlights: "streetlights", Other: "other",
+};
+const categoryLabels: Record<Category, string> = {
+  roads: "Roads & sidewalks", water_drainage: "Water & drainage",
+  waste_cleanliness: "Waste & cleanliness", streetlights: "Streetlights", other: "Other",
+};
+const statusLabels: Record<ComplaintStatus, string> = {
+  submitted: "Submitted", under_review: "Under review", in_progress: "In progress",
+  resolved: "Resolved", closed: "Closed",
+};
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+async function apiError(response: Response): Promise<string> {
+  try {
+    const problem = (await response.json()) as ApiProblem;
+    if (typeof problem.detail === "string") return problem.detail;
+    if (Array.isArray(problem.detail)) {
+      const messages = problem.detail.map((issue) => issue.msg).filter(Boolean);
+      if (messages.length) return messages.join(" ");
+    }
+  } catch {
+    // Fall through to a generic message for non-JSON responses.
+  }
+  return "The request could not be completed. Please try again.";
+}
 
 function App() {
   const [page, setPage] = useState<Page>("home");
@@ -12,43 +49,99 @@ function App() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [place, setPlace] = useState("");
-  const [report, setReport] = useState<Report | null>(null);
+  const [contact, setContact] = useState("");
+  const [submission, setSubmission] = useState<Submission | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [copyFeedback, setCopyFeedback] = useState("");
   const [reference, setReference] = useState("");
   const [privateCode, setPrivateCode] = useState("");
+  const [trackedReport, setTrackedReport] = useState<TrackedComplaint | null>(null);
+  const [isTracking, setIsTracking] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
   const [lookup, setLookup] = useState(false);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const code = Array.from(crypto.getRandomValues(new Uint8Array(4)), n => n.toString(16).padStart(2, "0")).join("").toUpperCase();
-    const created = { id: "CL-" + new Date().getFullYear() + "-" + String(Date.now()).slice(-6), code, title: title.trim(), place: place.trim(), category };
-    setReport(created);
-    setReference(created.id);
-    setPrivateCode(created.code);
-    setLookup(true);
-    setPage("track");
+  function navigate(nextPage: Page) {
+    if (submission) {
+      setSubmission(null);
+      setCopyFeedback("");
+    }
+    setPage(nextPage);
   }
 
-  function findReport(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLookup(true);
+    setIsSubmitting(true);
+    setSubmitError("");
+    const contactValue = contact.trim();
+    const payload = {
+      category: categoryValues[category], title, description, location_text: place,
+      ...(contactValue ? {
+        contact_type: contactValue.includes("@") ? "email" : "phone",
+        contact_value: contactValue,
+      } : {}),
+    };
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/complaints`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(await apiError(response));
+      const result = (await response.json()) as CreateResponse;
+      setSubmission({ ...result, title: title.trim(), place: place.trim(), categoryLabel: category });
+      setReference(result.reference_code);
+      setPrivateCode("");
+      setCopyFeedback("");
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not reach CivicLens. Check that the API is running.");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
-  const found = lookup && report && reference.trim().toUpperCase() === report.id && privateCode.trim().toUpperCase() === report.code;
+  async function copyTrackingCode() {
+    if (!submission) return;
+    try {
+      await navigator.clipboard.writeText(submission.tracking_code);
+      setCopyFeedback("Copied. Save this code somewhere private.");
+    } catch {
+      setCopyFeedback("Copy is unavailable. Select and copy the code above, then save it somewhere private.");
+    }
+  }
 
+  async function findReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsTracking(true);
+    setTrackingError("");
+    setTrackedReport(null);
+    setLookup(false);
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/complaints/track`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference_code: reference, tracking_code: privateCode }),
+      });
+      if (!response.ok) throw new Error(await apiError(response));
+      setTrackedReport((await response.json()) as TrackedComplaint);
+      setLookup(true);
+    } catch (error) {
+      setTrackingError(error instanceof Error ? error.message : "Could not reach CivicLens. Check that the API is running.");
+    } finally {
+      setIsTracking(false);
+    }
+  }
   return (
     <div className="app">
       <a className="skip" href="#main">Skip to content</a>
       <header className="header">
-        <button className="brand" onClick={() => setPage("home")} aria-label="CivicLens home">
+        <button className="brand" onClick={() => navigate("home")} aria-label="CivicLens home">
           <span className="brand-mark">✳</span><span>Civic<span className="brand-soft">Lens</span><small>SMART CITY ASSISTANT</small></span>
         </button>
         <nav aria-label="Main navigation">
-          <button className={page === "home" ? "nav active" : "nav"} onClick={() => setPage("home")}>Explore</button>
-          <button className={page === "report" ? "nav active" : "nav"} onClick={() => setPage("report")}>City services</button>
-          <button className={page === "track" ? "nav active" : "nav"} onClick={() => setPage("track")}>Track a report</button>
+          <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>Explore</button>
+          <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>City services</button>
+          <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>Track a report</button>
         </nav>
         <div className="languages">EN <i /> ગુજરાતી <i /> हिन्दी</div>
-        <button className="my-reports" onClick={() => setPage("track")}>My reports <span>↗</span></button>
+        <button className="my-reports" onClick={() => navigate("track")}>My reports <span>↗</span></button>
       </header>
 
       <main id="main">
@@ -59,8 +152,8 @@ function App() {
               <h1>Your voice can<br />shape <em>a better city.</em></h1>
               <p>Report a local issue, follow its progress, and help your community move forward—one thoughtful action at a time.</p>
               <div className="hero-buttons">
-                <button className="primary" onClick={() => setPage("report")}>Report an issue <span>→</span></button>
-                <button className="secondary" onClick={() => setPage("track")}><b>⌕</b> Track your report</button>
+                <button className="primary" onClick={() => navigate("report")}>Report an issue <span>→</span></button>
+                <button className="secondary" onClick={() => navigate("track")}><b>⌕</b> Track your report</button>
               </div>
               <div className="trust">♧ <span>Thoughtful, transparent, community-first</span></div>
             </div>
@@ -93,18 +186,18 @@ function App() {
           </section>
 
           <section className="services">
-            <div className="section-head"><div><small>HERE FOR YOUR NEIGHBORHOOD</small><h2>Make your next step a little easier.</h2></div><button onClick={() => setPage("report")}>Explore services <span>→</span></button></div>
+            <div className="section-head"><div><small>HERE FOR YOUR NEIGHBORHOOD</small><h2>Make your next step a little easier.</h2></div><button onClick={() => navigate("report")}>Explore services <span>→</span></button></div>
             <div className="service-grid">{categories.slice(0, 4).map((item, index) =>
-              <button className="service" key={item} onClick={() => { setCategory(item); setPage("report"); }}>
+              <button className="service" key={item} onClick={() => { setCategory(item); navigate("report"); }}>
                 <b className={"service-icon s" + index}>{["⌁", "◌", "♧", "☼"][index]}</b><strong>{item}</strong>
                 <small>{["Potholes, footpaths, and street repairs.", "Leaks, blocked drains, and supply concerns.", "Missed collection and public-space litter.", "Repairs for lights and safer streets."][index]}</small><span>›</span>
               </button>)}</div>
           </section>
-          <section className="cta"><span className="cta-mark">✳</span><div><small>YOUR CITY, YOUR VOICE</small><h2>Have something to report?</h2><p>It takes just a few minutes to let the right people know.</p></div><button onClick={() => setPage("report")}>Start a report <span>→</span></button></section>
+          <section className="cta"><span className="cta-mark">✳</span><div><small>YOUR CITY, YOUR VOICE</small><h2>Have something to report?</h2><p>It takes just a few minutes to let the right people know.</p></div><button onClick={() => navigate("report")}>Start a report <span>→</span></button></section>
         </>}
 
         {page === "report" && <section className="page">
-          <button className="back" onClick={() => setPage("home")}>← &nbsp; Back to explore</button>
+          <button className="back" onClick={() => navigate("home")}>← &nbsp; Back to explore</button>
           <div className="page-title"><small>CITIZEN SERVICES　/　NEW REPORT</small><h1>Let’s make this<br /><em>better, together.</em></h1><p>Tell us what needs attention. A few clear details help the right city team understand what to do next.</p></div>
           <form className="form-card" onSubmit={submit}>
             <div className="form-heading"><b>01</b><span><strong>What needs attention?</strong><small>Choose the closest match. Describe the issue in your own words.</small></span></div>
@@ -119,32 +212,31 @@ function App() {
             <div className="form-heading location-heading"><b>02</b><span><strong>Where is it happening?</strong><small>A street, area, or nearby landmark is enough to get started.</small></span></div>
             <label className="field-title" htmlFor="place">Area or nearby landmark <i>*</i></label>
             <input id="place" value={place} onChange={e => setPlace(e.target.value)} maxLength={180} placeholder="Street, neighborhood, or a nearby place" required />
-            <label className="field-title" htmlFor="contact">Email or phone for follow-up <small>Optional. This prototype does not send or store it.</small></label>
-            <input id="contact" maxLength={180} placeholder="Only if you would like a direct reply" />
-            <aside className="demo-note"><b>✳</b><span><strong>Prototype preview:</strong> This creates a sample report in this browser session only. It is not connected to a city service.</span></aside>
-            <button className="primary submit" type="submit">Continue to report <span>→</span></button>
+            <label className="field-title" htmlFor="contact">Email or phone for follow-up <small>Optional. Stored separately and kept out of public tracking details.</small></label>
+            <input id="contact" value={contact} onChange={e => setContact(e.target.value)} maxLength={180} placeholder="Only if you would like a direct reply" />
+            <aside className="demo-note"><b>✳</b><span><strong>Local portfolio prototype:</strong> Your report is saved in the local CivicLens database. This is not an official city service and is not for emergencies.</span></aside>
+            {submitError && <p className="form-error" role="alert">{submitError}</p>}<button className="primary submit" type="submit" disabled={isSubmitting || !!submission}>{isSubmitting ? "Submitting…" : submission ? "Report submitted" : "Submit report"} <span>→</span></button>
             <small className="disclaimer">♧ &nbsp; Please do not use this service for emergencies.</small>
           </form>
+          {submission && <article className="result submission-success" role="status" aria-live="polite"><small>REPORT RECEIVED · SAVE THIS PRIVATE CODE</small><h2>Thank you for helping your city.</h2><p>{submission.message}</p><div className="submission-details"><span><small>REFERENCE NUMBER</small><b>{submission.reference_code}</b></span><span><small>ISSUE</small><b>{submission.title}</b></span><span><small>AREA</small><b>{submission.place}</b></span></div><div className="private-code"><span><small>PRIVATE TRACKING CODE · SAVE IT NOW</small><b>{submission.tracking_code}</b></span><button onClick={copyTrackingCode} type="button">Copy code</button></div><p className="copy-feedback" aria-live="polite">{copyFeedback || "This code is shown only once. Save it somewhere private before leaving this page."}</p><button className="primary" onClick={() => navigate("track")} type="button">Continue to tracking <span>→</span></button></article>}
         </section>}
 
         {page === "track" && <section className="page track-page">
-          <button className="back" onClick={() => setPage("home")}>← &nbsp; Back to explore</button>
+          <button className="back" onClick={() => navigate("home")}>← &nbsp; Back to explore</button>
           <div className="page-title"><small>CITIZEN SERVICES　/　REPORT STATUS</small><h1>Good things take<br /><em>follow-through.</em></h1><p>Enter the reference number and private tracking code you received after submitting a report.</p></div>
           <div className="track-layout">
             <form className="form-card track-form" onSubmit={findReport}>
               <div className="form-heading"><b>⌕</b><span><strong>Find your report</strong><small>Both details are needed to protect your report.</small></span></div>
               <label className="field-title" htmlFor="reference">Reference number</label>
-              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); }} placeholder="e.g. CL-2026-123456" required />
+              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); }} placeholder="e.g. CL-2026-123456" required />
               <label className="field-title" htmlFor="code">Private tracking code</label>
-              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); }} placeholder="The 8-character code shown once" required />
-              <button className="primary submit" type="submit">View report status <span>→</span></button>
+              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); }} placeholder="Private code shown after submission" autoComplete="off" required />
+              <button className="primary submit" type="submit" disabled={isTracking}>{isTracking ? "Checking…" : "View report status"} <span>→</span></button>{trackingError && <p className="form-error" role="alert">{trackingError}</p>}
               <small className="disclaimer">♧ &nbsp; Your report details remain private.</small>
             </form>
             <aside className="track-help"><b>♧</b><small>PRIVATE BY DESIGN</small><h2>Your report is yours to follow.</h2><p>Both the reference number and private code are needed so your report cannot be opened with the number alone.</p></aside>
           </div>
-          {lookup && (found ? <article className="result" role="status"><div><small>SAMPLE REPORT · DEMO</small><h2>{report.title}</h2><p>{report.place} · {report.category}</p></div><strong className="status">● Submitted</strong><hr /><small>REFERENCE NUMBER</small><b>{report.id}</b><p>Your report is in the sample review queue.</p><div className="private-code"><span><small>PRIVATE TRACKING CODE · SAVE THIS CODE</small><b>{report.code}</b></span><button onClick={() => navigator.clipboard.writeText(report.code)} type="button">Copy code</button></div></article>
-            : <div className="empty" role="status"><strong>No matching report in this demo session.</strong><small>Check both details. Sample reports are kept only while this page is open.</small></div>)}
-        </section>}
+          {lookup && trackedReport && <article className="result tracking-result" role="status"><div><small>PRIVATE REPORT · {statusLabels[trackedReport.status].toUpperCase()}</small><h2>{trackedReport.title}</h2><p>{trackedReport.location_text} · {categoryLabels[trackedReport.category]}</p></div><strong className="status">● {statusLabels[trackedReport.status]}</strong><hr/><small>REFERENCE NUMBER</small><b>{trackedReport.reference_code}</b><p>{trackedReport.description}</p><div className="timeline"><h3>Status timeline</h3>{trackedReport.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div></article>}</section>}
       </main>
 
       <footer className="footer"><b>CivicLens</b><span>A clearer path between citizens and city services.</span><small>EN　 ગુજરાતી　 हिन्दी　 ·　 Portfolio prototype</small></footer>

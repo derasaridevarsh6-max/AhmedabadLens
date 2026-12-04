@@ -131,3 +131,13 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Next small step: Connect the report form to this endpoint and show the reference and one-time tracking code after submission.
 - Git commit: feat: add complaint submission API.
 
+
+## Session 6 — 2026-12-04
+
+- Goal: Connect citizen report submission and status lookup to PostgreSQL.
+- Completed: Added private POST tracking with a generic not-found response, constant-time hash comparison, public-only response fields, and no-store headers. Restricted browser CORS to the local frontend origins. Connected the React form to submission and tracking; the one-time code is shown with save guidance and cleared when leaving the confirmation view.
+- Concepts learned: CORS controls which browser origins may call an API; private credentials belong in POST bodies rather than URLs; constant-time comparison and generic lookup errors reduce information leaks.
+- Verification: Frontend production build succeeded; backend modules compiled; OpenAPI lists submit and track routes; database health remained connected. A rollback-only database check verified creation, hash-only secret storage, the initial status event, successful private lookup, rejection of an incorrect code, no-store headers, and local CORS. No test record was left in the database.
+- Limitation: There is not yet an automated regression test suite, request rate limiting, staff authentication, or admin status-update flow.
+- Next small step: Add admin review and status transitions, with authentication and an append-only public timeline.
+- Git commit: feat: connect citizen submission and tracking flow.

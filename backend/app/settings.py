@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     db_host: str = "127.0.0.1"
     db_port: int = 5432
     db_name: str = "civiclens"
+    cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",
@@ -30,6 +31,11 @@ class Settings(BaseSettings):
             port=self.db_port,
             database=self.db_name,
         )
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Return the explicit browser origins permitted to call the API."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
 settings = Settings()
