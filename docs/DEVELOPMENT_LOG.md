@@ -1,12 +1,8 @@
 # CivicLens — Master Development Log
 
-## Project
+## Project purpose
 
-CivicLens — AI-Powered Smart City Assistant
-
-## Purpose
-
-Build a professional, realistic portfolio project that helps citizens report and track civic issues and helps city staff review and manage them.
+Build a realistic portfolio project that helps residents report and track civic issues and helps city staff review and manage them.
 
 ## Builder profile
 
@@ -30,26 +26,22 @@ Build a professional, realistic portfolio project that helps citizens report and
 - Responsive citizen-facing website
 - English, Hindi, and Gujarati interface and chatbot
 - Complaint registration and status tracking
-- AI-assisted complaint categorization
-- Duplicate complaint suggestions
+- AI-assisted complaint categorization and duplicate suggestions
 - Interactive map and analytics
 - Admin dashboard
 - Security, testing, deployment, and clear documentation
 
-## Proposed technology direction
+## Proposed architecture
 
-- Frontend: React + TypeScript
+- Frontend: React + TypeScript with Vite
 - Backend: Python + FastAPI
 - Database: PostgreSQL; add PostGIS for spatial queries
-- Maps, translation, and hosting: decide during the relevant milestone
-- AI: access through backend services and present reviewable suggestions
-
-These are initial recommendations. Record any changes and the reason before implementation depends on them.
+- Maps, translation, hosting, and AI provider: decide during the relevant milestone
 
 ## Milestones
 
-- [ ] 1. Confirm first-release scope and establish repository
-- [ ] 2. Build responsive visual prototype with sample data
+- [x] 1. Confirm first-release scope and establish repository
+- [x] 2. Build responsive visual prototype with sample data
 - [ ] 3. Add database-backed complaint creation and tracking
 - [ ] 4. Add admin workflow and permissions
 - [ ] 5. Add map and analytics
@@ -60,20 +52,35 @@ These are initial recommendations. Record any changes and the reason before impl
 
 ## Current status
 
-Repository initialized. Project documentation committed. No application code yet.
+The React + TypeScript interface is a responsive visual prototype. Submissions and tracking data exist only in the current browser session. There is no backend, database, real authentication, or live city connection yet.
 
 ## Decisions
 
 - 2026-12-03: Named 3 December Civic Day and set it as the project start.
 - 2026-12-03: Prioritize quality over speed.
 - 2026-12-04: Use a guided, milestone-based approach and maintain this log.
-- 2026-12-04: Proposed React + TypeScript, FastAPI, and PostgreSQL/PostGIS as the starting architecture.
-- 2026-12-04: Defined the first-release flow: submit a complaint, receive a tracking ID, check status, and let an admin update status.
-- 2026-12-04: Initialized the Git repository at C:\CivicLens.
+- 2026-12-04: Approved the first-release scope in docs/MVP_SPEC.md.
+- 2026-12-04: Use React + TypeScript with Vite for the separate frontend and FastAPI service approach.
+- 2026-12-04: Require both a public reference number and private code for sample status lookup.
 
-## Development log entries
+## Session 1 — 2026-12-04
 
-For each session, record:
+- Goal: Establish the project repository and plan.
+- Completed: Initialized Git; added README, development log, and .gitignore.
+- Concept learned: Git initialization creates the hidden .git directory used to track history.
+- Commit: df20f49 — docs: establish CivicLens project plan.
+
+## Session 2 — 2026-12-04
+
+- Goal: Define and begin the first release.
+- Completed: Approved first-release scope; created React + TypeScript frontend; built the home, report form, and session-only status lookup; labeled sample data clearly.
+- Concepts learned: React state connects user actions to changing interface; components organize the screen; CSS media queries adapt layouts to smaller screens.
+- Privacy choice: Removed remote font loading; follow-up contact is optional and is not sent or stored in this prototype.
+- Verification: npm run build completed successfully. The report submission and tracking flow was reviewed in the local browser using sample data.
+- Limit: The browser prototype is not connected to an API or database.
+- Next step: Design the complaint data model and FastAPI endpoint before connecting the form.
+
+## Development log entry template
 
 - Date:
 - Goal:
@@ -86,20 +93,7 @@ For each session, record:
 
 ## Repository expectations
 
-- Keep the README clear and include setup instructions as they become available.
 - Never commit credentials or local secret files.
 - Use small commits that describe completed milestones.
 - Document environment variables with a safe example file.
 - Include screenshots and a concise demo path before portfolio sharing.
-
-## Session 1 — 2026-12-04
-
-- Goal: Establish CivicLens repository and initial project documentation.
-- Completed: Initialized Git; added README, development log, and .gitignore.
-- Concepts learned: Git initialization creates the hidden .git directory used to track repository history.
-- Decisions: Start with a small complaint submission and tracking flow.
-- Next step: Confirm first-release details, then build the initial citizen-facing interface.
-
-## Next session
-
-Confirm the complaint form fields and status lifecycle, then create the frontend app structure.

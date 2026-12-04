@@ -2,33 +2,36 @@
 
 CivicLens is a portfolio project exploring how a city service can help residents report civic issues and help city teams review and resolve them.
 
-## Planned first release
+## First release
 
-- Submit a civic complaint with a category, description, and location.
-- Receive a tracking ID and check complaint status.
-- Let an administrator review a complaint and update its status.
+- Submit a civic issue with a category, description, and location.
+- Receive a reference number and private tracking code.
+- Look up the report status.
+- Give staff a path to review and update reports in a later milestone.
 
-Later milestones may add English, Hindi, and Gujarati support, AI-assisted classification and duplicate suggestions, maps, analytics, and a richer admin dashboard.
+The current frontend is a visual, browser-session prototype. It does not contact a municipality or save reports to a server. Dashboard numbers and map locations are illustrative demo content.
 
-## Proposed starting architecture
+## Planned architecture
 
-- Frontend: React + TypeScript
+- Frontend: React + TypeScript with Vite
 - Backend: Python + FastAPI
-- Database: PostgreSQL, with PostGIS when location queries are introduced
+- Database: PostgreSQL, with PostGIS for spatial queries when maps are introduced
 
-These are starting recommendations. See [the development log](docs/DEVELOPMENT_LOG.md) for decisions, milestones, and progress.
+See docs/MVP_SPEC.md and docs/DEVELOPMENT_LOG.md for scope and decisions.
 
-## Project status
+## Run the frontend
 
-Planning and repository setup. Application code has not started.
+From the repository root:
+
+    cd frontend
+    npm install
+    npm run dev
+
+Use npm run build to create the production frontend bundle.
 
 ## Learning approach
 
-CivicLens is being built in small milestones. Each feature should be understood, explained, and reviewed before moving on.
-
-## Local setup
-
-Setup instructions will be added when the application structure is introduced.
+CivicLens is built in small milestones. Each feature should be understood, explained, and reviewed before moving on.
 
 ## License
 
