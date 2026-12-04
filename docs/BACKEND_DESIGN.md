@@ -1,8 +1,13 @@
 # CivicLens Backend Design — Review Draft
 
-**Status:** Proposed design, not implemented  
+**Status:** Approved design; initial health slice implemented  
 **Date:** 2026-12-04  
 **Scope:** First persistent complaint and tracking flow
+
+## Current implementation progress
+
+- The FastAPI application and GET /health route are implemented.
+- The complaint database, migrations, and remaining API routes are not implemented yet.
 
 ## Learning and technology choices
 
@@ -126,3 +131,4 @@ Admin routes must require authentication and a staff role before deployment. Kee
 - SQLAlchemy session and transaction basics: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
 - Alembic tutorial: https://alembic.sqlalchemy.org/en/latest/tutorial.html
 - PostgreSQL constraints: https://www.postgresql.org/docs/current/ddl-constraints.html
+

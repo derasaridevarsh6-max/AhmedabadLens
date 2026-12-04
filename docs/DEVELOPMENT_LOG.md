@@ -88,7 +88,7 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Completed: Approved the backend data model and API design; created a project-local Python virtual environment; installed FastAPI, Uvicorn, SQLAlchemy, Alembic, psycopg, and pydantic-settings; added GET /health.
 - Concepts learned: A virtual environment keeps Python packages isolated; a FastAPI route maps an HTTP method and path to a function.
 - Local setup note: Use the Windows py launcher; the standalone python command and pip are unavailable globally. PostgreSQL and Docker were not detected.
-- Next step: Confirm the health route works, then choose a PostgreSQL development setup and create the first migration.
+- Verification: Started Uvicorn locally and requested GET /health; it returned status=ok and service=civiclens-api.`n- Next step: Install local PostgreSQL and create the first Alembic migration.
 
 ## Development log entry template
 
@@ -107,3 +107,4 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Use small commits that describe completed milestones.
 - Document environment variables with a safe example file.
 - Include screenshots and a concise demo path before portfolio sharing.
+
