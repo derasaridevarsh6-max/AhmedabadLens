@@ -17,7 +17,7 @@ The current frontend is a visual, browser-session prototype. It does not contact
 - Backend: Python + FastAPI
 - Database: PostgreSQL, with PostGIS for spatial queries when maps are introduced
 
-See docs/MVP_SPEC.md and docs/DEVELOPMENT_LOG.md for scope and decisions.
+See docs/MVP_SPEC.md, docs/BACKEND_DESIGN.md, and docs/DEVELOPMENT_LOG.md for scope and decisions.
 
 ## Run the frontend
 
@@ -27,7 +27,16 @@ From the repository root:
     npm install
     npm run dev
 
-Use npm run build to create the production frontend bundle.
+## Run the backend
+
+From the repository root:
+
+    cd backend
+    py -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+
+The health endpoint is available at http://127.0.0.1:8000/health. Interactive API documentation is available at http://127.0.0.1:8000/docs during development.
 
 ## Learning approach
 

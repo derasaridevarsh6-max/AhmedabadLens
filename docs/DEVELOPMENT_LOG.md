@@ -36,7 +36,8 @@ Build a realistic portfolio project that helps residents report and track civic 
 - Frontend: React + TypeScript with Vite
 - Backend: Python + FastAPI
 - Database: PostgreSQL; add PostGIS for spatial queries
-- Maps, translation, hosting, and AI provider: decide during the relevant milestone
+- ORM: SQLAlchemy 2.0
+- Schema migrations: Alembic
 
 ## Milestones
 
@@ -52,7 +53,7 @@ Build a realistic portfolio project that helps residents report and track civic 
 
 ## Current status
 
-The React + TypeScript interface is a responsive visual prototype. Submissions and tracking data exist only in the current browser session. There is no backend, database, real authentication, or live city connection yet.
+The React + TypeScript interface is a responsive visual prototype. Submissions and tracking data exist only in the current browser session. The backend now has a FastAPI health endpoint. No database-backed complaint flow or real authentication exists yet.
 
 ## Decisions
 
@@ -62,6 +63,7 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - 2026-12-04: Approved the first-release scope in docs/MVP_SPEC.md.
 - 2026-12-04: Use React + TypeScript with Vite for the separate frontend and FastAPI service approach.
 - 2026-12-04: Require both a public reference number and private code for sample status lookup.
+- 2026-12-04: Use SQLAlchemy 2.0 and Alembic for the database layer and migrations.
 
 ## Session 1 — 2026-12-04
 
@@ -78,7 +80,15 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Privacy choice: Removed remote font loading; follow-up contact is optional and is not sent or stored in this prototype.
 - Verification: npm run build completed successfully. The report submission and tracking flow was reviewed in the local browser using sample data.
 - Limit: The browser prototype is not connected to an API or database.
-- Next step: Design the complaint data model and FastAPI endpoint before connecting the form.
+- Commit: c9671fb — feat: build CivicLens interface prototype.
+
+## Session 3 — 2026-12-04
+
+- Goal: Design and begin the backend.
+- Completed: Approved the backend data model and API design; created a project-local Python virtual environment; installed FastAPI, Uvicorn, SQLAlchemy, Alembic, psycopg, and pydantic-settings; added GET /health.
+- Concepts learned: A virtual environment keeps Python packages isolated; a FastAPI route maps an HTTP method and path to a function.
+- Local setup note: Use the Windows py launcher; the standalone python command and pip are unavailable globally. PostgreSQL and Docker were not detected.
+- Next step: Confirm the health route works, then choose a PostgreSQL development setup and create the first migration.
 
 ## Development log entry template
 
