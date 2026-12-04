@@ -53,7 +53,7 @@ Build a realistic portfolio project that helps residents report and track civic 
 
 ## Current status
 
-The React + TypeScript interface is a responsive visual prototype. Submissions and tracking data exist only in the current browser session. The backend now has a FastAPI health endpoint. No database-backed complaint flow or real authentication exists yet.
+The React + TypeScript interface is a responsive visual prototype. Submissions and tracking data exist only in the current browser session. The backend has FastAPI health endpoints, PostgreSQL configuration, SQLAlchemy complaint models, and an applied Alembic migration. Complaint API routes and real authentication are still pending.
 
 ## Decisions
 
@@ -87,8 +87,9 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Goal: Design and begin the backend.
 - Completed: Approved the backend data model and API design; created a project-local Python virtual environment; installed FastAPI, Uvicorn, SQLAlchemy, Alembic, psycopg, and pydantic-settings; added GET /health.
 - Concepts learned: A virtual environment keeps Python packages isolated; a FastAPI route maps an HTTP method and path to a function.
-- Local setup note: Use the Windows py launcher; the standalone python command and pip are unavailable globally. PostgreSQL and Docker were not detected.
-- Verification: Started Uvicorn locally and requested GET /health; it returned status=ok and service=civiclens-api.`n- Next step: Install local PostgreSQL and create the first Alembic migration.
+- Local setup note: Use the Windows py launcher and the project-local virtual environment. PostgreSQL 18 was installed locally for development.
+- Verification: Started Uvicorn locally and requested GET /health; it returned status=ok and service=civiclens-api.
+- Next step: Configure the backend connection, then create the first Alembic migration.
 
 ## Development log entry template
 
@@ -107,4 +108,16 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Use small commits that describe completed milestones.
 - Document environment variables with a safe example file.
 - Include screenshots and a concise demo path before portfolio sharing.
+
+
+## Session 4 — 2026-12-04
+
+- Goal: Prepare PostgreSQL for the backend.
+- Completed: Installed PostgreSQL 18; connected pgAdmin to the local server; created the `civiclens` database owned by `postgres`; added settings, a SQLAlchemy engine/session factory, an example environment file, a database health endpoint, three complaint-related models, and the first Alembic migration.
+- Concepts learned: Keep credentials in a local environment file; SQLAlchemy `URL.create` safely handles punctuation in passwords; a health probe can check connectivity without revealing connection details.
+- Security note: The actual PostgreSQL password was entered by the user in pgAdmin and was not read or saved by the assistant. The local `.env` was created from the safe example and is excluded from Git.
+- Next small step: Implement complaint submission with an initial status event, then connect the existing frontend form to the API.
+- Verification: `/health/database` returned connected; Alembic applied revision `c5a31c13c901` and reports it as head.
+- Git commit: feat: add PostgreSQL complaint schema.
+
 

@@ -32,11 +32,15 @@ From the repository root:
 From the repository root:
 
     cd backend
-    py -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    Copy-Item .env.example .env
+
+Open `backend/.env` in VS Code and replace `DB_PASSWORD` with the password you created for PostgreSQL. Keep that file private; it is ignored by Git. Do not paste the password into chat or commit it.
+
+Then run:
+
     .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 
-The health endpoint is available at http://127.0.0.1:8000/health. Interactive API documentation is available at http://127.0.0.1:8000/docs during development.
+The API health endpoint is available at http://127.0.0.1:8000/health. After configuring the database, check http://127.0.0.1:8000/health/database. Interactive API documentation is available at http://127.0.0.1:8000/docs during development.
 
 ## Learning approach
 

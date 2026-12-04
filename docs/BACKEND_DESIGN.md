@@ -1,13 +1,13 @@
 # CivicLens Backend Design — Review Draft
 
-**Status:** Approved design; initial health slice implemented  
-**Date:** 2026-12-04  
+**Status:** Approved design; database foundation implemented
+**Date:** 2026-12-04
 **Scope:** First persistent complaint and tracking flow
 
 ## Current implementation progress
 
-- The FastAPI application and GET /health route are implemented.
-- The complaint database, migrations, and remaining API routes are not implemented yet.
+- The FastAPI health endpoints are implemented. PostgreSQL configuration, SQLAlchemy models, and the first Alembic migration are in place; revision `c5a31c13c901` has been applied to the local database.
+- PostgreSQL 18 is installed locally and the `civiclens` database has been created. The API now has local settings, a SQLAlchemy engine/session factory, and a database connectivity endpoint. Complaint submission, tracking routes, and admin authentication remain to be implemented.
 
 ## Learning and technology choices
 
@@ -16,8 +16,7 @@
 - Alembic for versioned database migrations.
 - PostgreSQL for the first persistent database.
 - PostgreSQL constraints and foreign keys enforce data rules even if application code changes. FastAPI's database guide notes that production systems generally need migrations rather than creating tables at application startup.
-- The Windows Python launcher works. The python command and pip are not currently available in the shell; ensurepip is available, so a project-local virtual environment can be prepared without changing global Python configuration.
-- No psql, Docker, or uv command was found on PATH. Choose the local PostgreSQL setup before the database implementation milestone.
+- Windows Python runs inside the project-local virtual environment. PostgreSQL 18 is installed as a local Windows service; pgAdmin is used for database administration. The application reads credentials from `backend/.env`, which must remain untracked.
 
 ## Data model
 
