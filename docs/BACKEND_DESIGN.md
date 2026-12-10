@@ -130,3 +130,8 @@ Admin routes must require authentication and a staff role before deployment. Kee
 - SQLAlchemy session and transaction basics: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
 - Alembic tutorial: https://alembic.sqlalchemy.org/en/latest/tutorial.html
 - PostgreSQL constraints: https://www.postgresql.org/docs/current/ddl-constraints.html
+
+
+## Complaint photo attachments
+
+Each complaint can have one optional image stored in PostgreSQL for this local prototype. Uploads use a 5 MB limit, accept JPEG/PNG/WebP signatures, cap decoded images at 25 megapixels, and re-encode pixels to strip EXIF/GPS metadata. Citizens must prove the private tracking code to upload or retrieve the image; staff must have an authenticated session. Responses use `no-store` and `X-Content-Type-Options: nosniff`. Before scaling beyond a portfolio deployment, move image bytes to private object storage and add upload rate limits and malware scanning.

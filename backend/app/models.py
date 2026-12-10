@@ -41,6 +41,8 @@ class Complaint(Base):
     title: Mapped[str] = mapped_column(String(90), nullable=False)
     description: Mapped[str] = mapped_column(String(1000), nullable=False)
     location_text: Mapped[str] = mapped_column(String(180), nullable=False)
+    latitude: Mapped[float | None] = mapped_column(nullable=True)
+    longitude: Mapped[float | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="submitted")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -56,6 +58,7 @@ class Complaint(Base):
         back_populates="complaint", cascade="all, delete-orphan", uselist=False
     )
     status_events: Mapped[list["StatusEvent"]] = relationship(back_populates="complaint", order_by="StatusEvent.created_at")
+    photo: Mapped["ComplaintPhoto | None"] = relationship(back_populates="complaint", uselist=False, cascade="all, delete-orphan")
 
 
 class ComplaintContact(Base):
@@ -118,3 +121,17 @@ class StaffUser(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class ComplaintPhoto(Base):
+    __tablename__ = "complaint_photos"
+
+    complaint_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("complaints.id", ondelete="CASCADE"), primary_key=True
+    )
+    content_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    image_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    complaint: Mapped[Complaint] = relationship(back_populates="photo")

@@ -2,20 +2,24 @@
 
 CivicLens is a portfolio project exploring how a city service can help residents report civic issues and help city teams review and resolve them.
 
-## First release
+## Current capabilities
 
-- Submit a civic issue with a category, description, and location.
-- Receive a reference number and private tracking code.
-- Look up the report status.
-- Give staff a path to review and update reports in a later milestone.
+- Citizen reports are saved in PostgreSQL with a one-time private tracking code.
+- Residents may attach one JPEG, PNG, or WebP issue photo (up to 5 MB); images are re-encoded to remove EXIF location metadata, and report photos require the private tracking code or staff sign-in to view.
+- Residents can check a report timeline using both the reference and private code.
+- Staff can sign in, review reports, and post public status updates.
+- Staff analytics show live report counts and opt-in map coordinates. Exact map points are staff-only; citizen tracking responses omit them.
+- Residents can optionally share the browser's approximate location when filing a report.
+- The interface includes English, Hindi, and Gujarati navigation plus a local FAQ guide.
+- A pre-submit check suggests a category and warns of a similar nearby report without exposing that report’s details.
 
-The current frontend is a visual, browser-session prototype. It does not contact a municipality or save reports to a server. Dashboard numbers and map locations are illustrative demo content.
+This is a portfolio prototype, not an official municipal service. The map is a schematic plot of shared coordinates. The multilingual guide uses local FAQ matching; it is not connected to a generative AI model. A trained or generative AI model, broader multilingual coverage, a street-level basemap, and public deployment remain planned work.
 
 ## Planned architecture
 
 - Frontend: React + TypeScript with Vite
 - Backend: Python + FastAPI
-- Database: PostgreSQL, with PostGIS for spatial queries when maps are introduced
+- Database: PostgreSQL; optional coordinates are stored for staff map views
 
 See docs/MVP_SPEC.md, docs/BACKEND_DESIGN.md, and docs/DEVELOPMENT_LOG.md for scope and decisions.
 

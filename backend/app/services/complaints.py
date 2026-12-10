@@ -23,6 +23,8 @@ def create_complaint(session: Session, request: ComplaintCreateRequest) -> tuple
         title=request.title,
         description=request.description,
         location_text=request.location_text,
+        latitude=request.latitude,
+        longitude=request.longitude,
         status="submitted",
     )
     if request.contact_type and request.contact_value:

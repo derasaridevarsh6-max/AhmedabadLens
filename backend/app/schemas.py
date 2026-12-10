@@ -17,11 +17,15 @@ class ComplaintCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=90)
     description: str = Field(min_length=1, max_length=1000)
     location_text: str = Field(min_length=1, max_length=180)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
     contact_type: ContactType | None = None
     contact_value: str | None = Field(default=None, min_length=1, max_length=254)
 
     @model_validator(mode="after")
     def validate_optional_contact(self) -> "ComplaintCreateRequest":
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both coordinates or leave both empty.")
         if (self.contact_type is None) != (self.contact_value is None):
             raise ValueError("Provide both contact_type and contact_value, or leave both empty.")
         if self.contact_type == "email" and self.contact_value:
@@ -71,6 +75,7 @@ class ComplaintTrackResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     timeline: list[PublicStatusEvent]
+    has_photo: bool = False
 
 
 class AdminLoginRequest(BaseModel):
@@ -112,6 +117,7 @@ class AdminComplaintDetail(AdminComplaintSummary):
     contact_type: ContactType | None = None
     contact_value: str | None = None
     timeline: list[PublicStatusEvent]
+    has_photo: bool = False
 
 
 class AdminStatusUpdateRequest(BaseModel):
@@ -123,3 +129,16 @@ class AdminStatusUpdateRequest(BaseModel):
 class AdminStatusUpdateResponse(BaseModel):
     complaint: AdminComplaintSummary
     event: PublicStatusEvent
+
+
+class ComplaintTriageRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=90)
+    description: str = Field(min_length=1, max_length=1000)
+    location_text: str = Field(min_length=1, max_length=180)
+
+class ComplaintTriageResponse(BaseModel):
+    suggested_category: ComplaintCategory
+    confidence: float
+    reason: str
+    possible_duplicate: bool

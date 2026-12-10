@@ -100,6 +100,7 @@ def _detail(complaint: Complaint) -> AdminComplaintDetail:
         updated_at=complaint.updated_at,
         contact_type=complaint.contact.contact_type if complaint.contact else None,
         contact_value=complaint.contact.contact_value if complaint.contact else None,
+        has_photo=complaint.photo is not None,
         timeline=[PublicStatusEvent(
             from_status=event.from_status, to_status=event.to_status,
             public_message=event.public_message, created_at=event.created_at,
@@ -225,3 +226,43 @@ def update_status(
             public_message=event.public_message, created_at=event.created_at,
         ),
     )
+
+
+@router.get("/analytics")
+def complaint_analytics(response: Response, session: Session = Depends(get_db),
+                        _staff: StaffUser = Depends(require_staff)) -> dict:
+    """Return aggregate metrics and opted-in coordinates to authenticated staff."""
+    _no_store(response)
+    totals = session.execute(select(Complaint.status, func.count()).group_by(Complaint.status)).all()
+    categories = session.execute(select(Complaint.category, func.count()).group_by(Complaint.category)).all()
+    geocoded = session.scalars(select(Complaint).where(
+        Complaint.latitude.is_not(None), Complaint.longitude.is_not(None),
+        Complaint.latitude.between(22.90, 23.20), Complaint.longitude.between(72.40, 72.80)
+    ).order_by(desc(Complaint.created_at)).limit(500)).all()
+    total = sum(count for _, count in totals)
+    resolved = sum(count for value, count in totals if value in ("resolved", "closed"))
+    return {
+        "total": total,
+        "open": sum(count for value, count in totals if value not in ("resolved", "closed")),
+        "resolved": resolved,
+        "resolution_rate": round(resolved * 100 / total) if total else 0,
+        "by_status": {key: count for key, count in totals},
+        "by_category": {key: count for key, count in categories},
+        "map_points": [{"id": str(row.id), "title": row.title, "location_text": row.location_text,
+                        "category": row.category, "status": row.status,
+                        "latitude": row.latitude, "longitude": row.longitude}
+                       for row in geocoded],
+    }
+
+
+@router.get("/complaints/{complaint_id}/photo")
+def get_complaint_photo(complaint_id: uuid.UUID, response: Response,
+                       session: Session = Depends(get_db), _staff: StaffUser = Depends(require_staff)) -> Response:
+    """Only signed-in staff can view the report's attached image."""
+    _no_store(response)
+    complaint = session.scalar(select(Complaint).options(selectinload(Complaint.photo))
+                               .where(Complaint.id == complaint_id))
+    if complaint is None or complaint.photo is None:
+        raise HTTPException(status_code=404, detail="Photo not found.")
+    return Response(content=complaint.photo.image_data, media_type=complaint.photo.content_type,
+                    headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"})

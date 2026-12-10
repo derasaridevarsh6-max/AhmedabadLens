@@ -152,3 +152,14 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Remaining before public deployment: Put the API behind HTTPS, set `ADMIN_COOKIE_SECURE=true`, use shared rate limiting, add CSRF/origin review and authorization audit, and complete security review. Maps, AI, localization, and deployment are still outstanding.
 - Next small step: Create the local staff account, sign in, and review the dashboard in the browser; then move to map/analytics and multilingual AI slices.
 - Git commit: feat: add staff review dashboard and authentication.
+
+
+## Session 8 — 2026-12-10
+
+- Goal: Add multilingual citizen assistance and useful staff map analytics.
+- Completed: Added optional browser geolocation to report submission, database coordinate columns, a staff-only analytics endpoint with counts by status/category, resolution rate, and an interactive schematic map of opted-in coordinates. Added English/Hindi/Gujarati interface language selection and a local FAQ guide with matching answers in all three languages. Added an explainable local report check that suggests a category and flags possible duplicates without revealing other reports to anonymous users. Citizens may attach one JPEG/PNG/WebP photo (5 MB limit); uploads are decoded and re-encoded to strip EXIF/GPS metadata, and photo retrieval requires citizen tracking credentials or staff sign-in.
+- Privacy: Coordinates are optional, exact pins are returned only by the authenticated staff analytics API, and citizen tracking responses do not include coordinates.
+- Verification: Applied migrations `3a20e10d2d84` and `4f8f52dd1c09`; `alembic check` reported no schema drift; frontend production build passed; all 11 backend tests passed, covering photo sanitization/access, coordinates, triage, and staff workflows; anonymous analytics returned 401.
+- Limits: This FAQ uses local intent matching rather than a hosted language model; the triage classifier is transparent keyword scoring rather than a trained or generative model. The map is a schematic coordinate plot without street tiles. Production hosting and security hardening remain.
+- Next: Add explainable complaint category suggestions and duplicate alerts, then replace the schematic with an interactive basemap.
+- Git commit: feat: add multilingual civic guide and privacy-safe analytics.

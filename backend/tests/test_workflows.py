@@ -1,25 +1,53 @@
+import asyncio
+import asyncio
 import hashlib
 import unittest
 import uuid
+from io import BytesIO
+
+from PIL import Image
 
 from fastapi import HTTPException, Request, Response
-from sqlalchemy import select
+from starlette.datastructures import Headers, UploadFile
+from starlette.datastructures import Headers
+from starlette.datastructures import UploadFile
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import engine
 from app.models import Complaint, ComplaintContact, StaffUser, StatusEvent
-from app.routers.admin import is_allowed_transition, login, update_status
-from app.routers.complaints import track_complaint
+from app.routers.admin import complaint_analytics, is_allowed_transition, login, update_status
+from app.routers.complaints import track_complaint, upload_complaint_photo, view_tracked_photo, upload_complaint_photo, view_tracked_photo
 from app.schemas import (
     AdminLoginRequest, AdminStatusUpdateRequest, ComplaintCreateRequest,
     ComplaintTrackRequest,
+    ComplaintTriageRequest,
 )
 from app.security import hash_password, read_session_token, verify_password
 from app.services.complaints import create_complaint, find_tracked_complaint
+from app.services.triage import triage_report
+from app.services.photos import sanitize_image
 from app.settings import settings
 
 
 class SecurityUnitTests(unittest.TestCase):
+    def test_photo_upload_is_reencoded_without_exif(self) -> None:
+        original = Image.new("RGB", (12, 8), color="red")
+        exif = Image.Exif()
+        exif[0x010E] = "private photo metadata"
+        source = BytesIO()
+        original.save(source, format="JPEG", exif=exif)
+        sanitized, content_type = sanitize_image(source.getvalue())
+        self.assertEqual(content_type, "image/jpeg")
+        with Image.open(BytesIO(sanitized)) as clean:
+            self.assertEqual(clean.size, (12, 8))
+            self.assertFalse(clean.getexif())
+
+    def test_photo_upload_rejects_non_images(self) -> None:
+        with self.assertRaises(HTTPException) as error:
+            sanitize_image(b"not an image")
+        self.assertEqual(error.exception.status_code, 415)
+
     def test_password_hash_is_salted_and_verifiable(self) -> None:
         first = hash_password("a-long-local-admin-password")
         second = hash_password("a-long-local-admin-password")
@@ -80,6 +108,65 @@ class DatabaseWorkflowTests(unittest.TestCase):
             reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
         self.assertNotIn("contact_value", public.model_dump())
         self.assertEqual(public.timeline[0].to_status, "submitted")
+
+    def test_photo_upload_and_retrieval_require_private_tracking_code(self) -> None:
+        complaint, secret = create_complaint(self.session, self.make_request())
+        buffer = BytesIO()
+        Image.new("RGB", (10, 10), color="blue").save(buffer, format="JPEG")
+        upload = UploadFile(filename="issue.jpg", file=BytesIO(buffer.getvalue()),
+                            headers=Headers({"content-type": "image/jpeg"}))
+        result = asyncio.run(upload_complaint_photo(Response(), complaint.reference_code, secret, upload, self.session))
+        self.assertEqual(result["message"], "Photo attached to the report.")
+        tracked = track_complaint(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertTrue(tracked.has_photo)
+        image_response = view_tracked_photo(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertEqual(image_response.media_type, "image/jpeg")
+        self.assertEqual(image_response.headers["Cache-Control"], "no-store")
+        with self.assertRaises(HTTPException) as error:
+            view_tracked_photo(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret + "x"), Response(), self.session)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_photo_upload_and_retrieval_require_private_tracking_code(self) -> None:
+        complaint, secret = create_complaint(self.session, self.make_request())
+        buffer = BytesIO()
+        Image.new("RGB", (10, 10), color="blue").save(buffer, format="JPEG")
+        upload = UploadFile(filename="issue.jpg", file=BytesIO(buffer.getvalue()),
+                            headers=Headers({"content-type": "image/jpeg"}))
+        result = asyncio.run(upload_complaint_photo(Response(), complaint.reference_code, secret, upload, self.session))
+        self.assertEqual(result["message"], "Photo attached to the report.")
+        tracked = track_complaint(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertTrue(tracked.has_photo)
+        image_response = view_tracked_photo(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertEqual(image_response.media_type, "image/jpeg")
+        self.assertEqual(image_response.headers["Cache-Control"], "no-store")
+        with self.assertRaises(HTTPException) as error:
+            view_tracked_photo(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret + "x"), Response(), self.session)
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_triage_suggests_category_and_anonymously_flags_duplicate(self) -> None:
+        previous, _ = create_complaint(self.session, self.make_request())
+        result = triage_report(self.session, ComplaintTriageRequest(
+            title="Pothole near the library",
+            description="A deep pothole is affecting the left lane.",
+            location_text=previous.location_text,
+        ))
+        self.assertEqual(result.suggested_category, "roads")
+        self.assertTrue(result.possible_duplicate)
+        self.assertNotIn("reference_code", result.model_dump())
+
+    def test_opt_in_coordinates_are_staff_only_and_feed_analytics(self) -> None:
+        staff = StaffUser(email=f"map-{uuid.uuid4()}@civiclens.local", password_hash=hash_password("a-secure-local-password"))
+        self.session.add(staff)
+        self.session.flush()
+        before = self.session.scalar(select(func.count()).select_from(Complaint)) or 0
+        request = self.make_request().model_copy(update={"latitude": 23.0225, "longitude": 72.5714})
+        complaint, secret = create_complaint(self.session, request)
+        public = track_complaint(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertNotIn("latitude", public.model_dump())
+        report = complaint_analytics(Response(), self.session, staff)
+        self.assertEqual(report["total"], before + 1)
+        point = next(item for item in report["map_points"] if item["id"] == str(complaint.id))
+        self.assertEqual(point["latitude"], 23.0225)
 
     def test_staff_login_uses_salted_hash_and_http_only_cookie(self) -> None:
         staff = StaffUser(email=f"staff-{uuid.uuid4()}@civiclens.local", password_hash=hash_password("a-secure-local-password"))

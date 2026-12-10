@@ -2,19 +2,22 @@ import { useEffect, useState, type FormEvent } from "react";
 import "./App.css";
 
 type Page = "home" | "report" | "track" | "admin";
+type Language = "en" | "hi" | "gu";
+type Triage = { suggested_category:Category; confidence:number; reason:string; possible_duplicate:boolean };
+type Analytics = { total:number; open:number; resolved:number; resolution_rate:number; by_status:Record<string,number>; by_category:Record<string,number>; map_points:{id:string; title:string; location_text:string; category:Category; status:ComplaintStatus; latitude:number; longitude:number}[] };
 type Category = "roads" | "water_drainage" | "waste_cleanliness" | "streetlights" | "other";
 type ComplaintStatus = "submitted" | "under_review" | "in_progress" | "resolved" | "closed";
 type CreateResponse = { reference_code: string; tracking_code: string; status: ComplaintStatus; message: string };
 type TimelineEvent = { from_status: ComplaintStatus | null; to_status: ComplaintStatus; public_message: string; created_at: string };
 type TrackedComplaint = {
-  reference_code: string; category: Category; title: string; description: string;
+  has_photo:boolean; reference_code: string; category: Category; title: string; description: string;
   location_text: string; status: ComplaintStatus; created_at: string; updated_at: string;
   timeline: TimelineEvent[];
 };
 type Submission = CreateResponse & { title: string; place: string; categoryLabel: string };
 type ApiProblem = { detail?: string | { msg?: string }[] };
 type AdminSummary = { id: string; reference_code: string; category: Category; title: string; location_text: string; status: ComplaintStatus; created_at: string };
-type AdminDetail = AdminSummary & { description: string; updated_at: string; contact_type: "email" | "phone" | null; contact_value: string | null; timeline: TimelineEvent[] };
+type AdminDetail = AdminSummary & { has_photo:boolean; description: string; updated_at: string; contact_type: "email" | "phone" | null; contact_value: string | null; timeline: TimelineEvent[] };
 type AdminQueue = { items: AdminSummary[]; total: number; limit: number; offset: number };
 const nextStatuses: Record<ComplaintStatus, ComplaintStatus[]> = {
   submitted: ["under_review"], under_review: ["in_progress"], in_progress: ["resolved"],
@@ -52,11 +55,24 @@ async function apiError(response: Response): Promise<string> {
 
 function App() {
   const [page, setPage] = useState<Page>("home");
+  const [language, setLanguage] = useState<Language>("en");
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantQuestion, setAssistantQuestion] = useState("");
+  const [assistantAnswer, setAssistantAnswer] = useState("");
+  const [coords, setCoords] = useState<{latitude:number;longitude:number}|null>(null);
+  const [geoMessage, setGeoMessage] = useState("");
+  const [triage, setTriage] = useState<Triage|null>(null);
+  const [triageBusy, setTriageBusy] = useState(false);
+  const [triageError, setTriageError] = useState("");
+  const [analytics, setAnalytics] = useState<Analytics|null>(null);
   const [category, setCategory] = useState(categories[0]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [place, setPlace] = useState("");
   const [contact, setContact] = useState("");
+  const [photoFile, setPhotoFile] = useState<File|null>(null);
+  const [photoMessage, setPhotoMessage] = useState("");
+  const [trackedPhotoUrl, setTrackedPhotoUrl] = useState("");
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -79,6 +95,7 @@ function App() {
   const [adminError, setAdminError] = useState("");
 
   function navigate(nextPage: Page) {
+    if (nextPage !== "track" && trackedPhotoUrl) { URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }
     if (submission) {
       setSubmission(null);
       setCopyFeedback("");
@@ -90,9 +107,10 @@ function App() {
     event.preventDefault();
     setIsSubmitting(true);
     setSubmitError("");
+    setPhotoMessage("");
     const contactValue = contact.trim();
     const payload = {
-      category: categoryValues[category], title, description, location_text: place,
+      category: categoryValues[category], title, description, location_text: place, ...(coords || {}),
       ...(contactValue ? {
         contact_type: contactValue.includes("@") ? "email" : "phone",
         contact_value: contactValue,
@@ -104,6 +122,11 @@ function App() {
       });
       if (!response.ok) throw new Error(await apiError(response));
       const result = (await response.json()) as CreateResponse;
+      if (photoFile) {
+        const form = new FormData(); form.append("reference_code", result.reference_code); form.append("tracking_code", result.tracking_code); form.append("image", photoFile);
+        try { const upload = await fetch(`${API_BASE}/api/v1/complaints/photo`, { method:"POST", body:form }); if (!upload.ok) throw new Error(await apiError(upload)); setPhotoMessage("Your photo is attached to the report."); }
+        catch { setPhotoMessage("Your report was saved, but the photo upload did not finish. You can still continue with the tracking details."); }
+      }
       setSubmission({ ...result, title: title.trim(), place: place.trim(), categoryLabel: category });
       setReference(result.reference_code);
       setPrivateCode("");
@@ -130,6 +153,7 @@ function App() {
     setIsTracking(true);
     setTrackingError("");
     setTrackedReport(null);
+    if (trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl("");
     setLookup(false);
     try {
       const response = await fetch(`${API_BASE}/api/v1/complaints/track`, {
@@ -137,7 +161,9 @@ function App() {
         body: JSON.stringify({ reference_code: reference, tracking_code: privateCode }),
       });
       if (!response.ok) throw new Error(await apiError(response));
-      setTrackedReport((await response.json()) as TrackedComplaint);
+      const report = (await response.json()) as TrackedComplaint;
+      setTrackedReport(report);
+      if (report.has_photo) { const photo = await fetch(`${API_BASE}/api/v1/complaints/photo/view`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reference_code:reference,tracking_code:privateCode}) }); if(photo.ok) setTrackedPhotoUrl(URL.createObjectURL(await photo.blob())); }
       setLookup(true);
     } catch (error) {
       setTrackingError(error instanceof Error ? error.message : "Could not reach CivicLens. Check that the API is running.");
@@ -145,6 +171,43 @@ function App() {
       setIsTracking(false);
     }
   }
+  async function checkReport() {
+    setTriageBusy(true); setTriageError(""); setTriage(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/complaints/check`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({title,description,location_text:place}) });
+      if (!response.ok) throw new Error(await apiError(response));
+      setTriage(await response.json() as Triage);
+    } catch(error) { setTriageError(error instanceof Error ? error.message : "Could not check this report."); }
+    finally { setTriageBusy(false); }
+  }
+
+  async function locateReport() {
+    setGeoMessage("");
+    if (!navigator.geolocation) { setGeoMessage("Location sharing is unavailable in this browser."); return; }
+    navigator.geolocation.getCurrentPosition(position => {
+      setCoords({ latitude: Number(position.coords.latitude.toFixed(3)), longitude: Number(position.coords.longitude.toFixed(3)) });
+      setGeoMessage("Approximate map pin added. You can remove it before submitting.");
+    }, () => setGeoMessage("Location was not shared. You can still report using the area name."), { enableHighAccuracy:false, timeout:10000, maximumAge:60000 });
+  }
+
+  async function loadAnalytics() {
+    const response = await fetch(`${API_BASE}/api/v1/admin/analytics`, { credentials:"include" });
+    if (!response.ok) throw new Error(await apiError(response));
+    setAnalytics(await response.json() as Analytics);
+  }
+
+  function answerAssistant(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const q=assistantQuestion.toLowerCase();
+    const answers:Record<Language,string[]> = {
+      en:["To report an issue, choose City services and describe what happened and where. A tracking reference and private code are shown once after submission.","Use Track a report with both your reference number and private code. Staff updates appear in its status timeline.","For immediate danger or emergencies, contact the appropriate emergency service; CivicLens is a portfolio prototype."],
+      hi:["समस्या दर्ज करने के लिए City services चुनें और समस्या तथा स्थान का विवरण दें। जमा करने के बाद रेफरेंस नंबर और निजी कोड एक बार दिखेंगे।","Track a report में रेफरेंस नंबर और निजी कोड दोनों डालें। स्थिति की जानकारी टाइमलाइन में दिखेगी।","तत्काल खतरे या आपातकाल में संबंधित आपातकालीन सेवा से संपर्क करें; CivicLens एक पोर्टफोलियो प्रोटोटाइप है।"],
+      gu:["સમસ્યા નોંધાવવા City services પસંદ કરો અને સમસ્યા તથા સ્થળની વિગતો આપો. સબમિટ કર્યા પછી રેફરન્સ નંબર અને ખાનગી કોડ એક જ વાર દેખાશે.","Track a report માં રેફરન્સ નંબર અને ખાનગી કોડ બંને દાખલ કરો. સ્થિતિની માહિતી ટાઇમલાઇનમાં દેખાશે.","તાત્કાલિક જોખમ કે કટોકટીમાં યોગ્ય કટોકટી સેવાનો સંપર્ક કરો; CivicLens પોર્ટફોલિયો પ્રોટોટાઇપ છે."]
+    };
+    const idx=/track|status|स्थिति|ટ્રેક|સ્થિતિ/.test(q)?1:/emergency|danger|आपात|ખતરો|કટોકટી/.test(q)?2:0;
+    setAssistantAnswer(answers[language][idx]);
+  }
+
   async function loadAdminQueue() {
     const query = adminFilter === "all" ? "" : `?status=${adminFilter}`;
     const response = await fetch(`${API_BASE}/api/v1/admin/complaints${query}`, { credentials: "include" });
@@ -224,6 +287,7 @@ function App() {
   useEffect(() => {
     if (page === "admin" && adminUser) {
       void loadAdminQueue().catch(error => setAdminError(error instanceof Error ? error.message : "Could not load reports."));
+      void loadAnalytics().catch(() => setAnalytics(null));
     }
   }, [adminFilter, page, adminUser]);
   return (
@@ -234,12 +298,12 @@ function App() {
           <span className="brand-mark">✳</span><span>Civic<span className="brand-soft">Lens</span><small>SMART CITY ASSISTANT</small></span>
         </button>
         <nav aria-label="Main navigation">
-          <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>Explore</button>
-          <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>City services</button>
-          <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>Track a report</button>
+          <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>{language === "hi" ? "देखें" : language === "gu" ? "અન્વેષણ" : "Explore"}</button>
+          <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>{language === "hi" ? "नागरिक सेवाएँ" : language === "gu" ? "નાગરિક સેવાઓ" : "City services"}</button>
+          <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>{language === "hi" ? "रिपोर्ट ट्रैक करें" : language === "gu" ? "રિપોર્ટ ટ્રૅક કરો" : "Track a report"}</button>
           <button className={page === "admin" ? "nav active" : "nav"} onClick={() => navigate("admin")}>Staff</button>
         </nav>
-        <div className="languages">EN <i /> ગુજરાતી <i /> हिन्दी</div>
+        <label className="language-select" aria-label="Choose language"><select value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">EN</option><option value="gu">ગુજરાતી</option><option value="hi">हिन्दी</option></select></label>
         <button className="staff-shortcut" onClick={() => navigate("admin")}>Staff</button>
         <button className="my-reports" onClick={() => navigate("track")}>My reports <span>↗</span></button>
       </header>
@@ -298,7 +362,7 @@ function App() {
 
         {page === "report" && <section className="page">
           <button className="back" onClick={() => navigate("home")}>← &nbsp; Back to explore</button>
-          <div className="page-title"><small>CITIZEN SERVICES　/　NEW REPORT</small><h1>Let’s make this<br /><em>better, together.</em></h1><p>Tell us what needs attention. A few clear details help the right city team understand what to do next.</p></div>
+          <div className="page-title"><small>{language === "hi" ? "नागरिक सेवाएँ　/　नई रिपोर्ट" : language === "gu" ? "નાગરિક સેવાઓ　/　નવી રિપોર્ટ" : "CITIZEN SERVICES　/　NEW REPORT"}</small><h1>{language === "hi" ? <>आइए इसे<br /><em>मिलकर बेहतर करें।</em></> : language === "gu" ? <>ચાલો સાથે મળીને<br /><em>સુધારો કરીએ.</em></> : <>Let’s make this<br /><em>better, together.</em></>}</h1><p>{language === "hi" ? "समस्या बताएं। स्पष्ट जानकारी से सही शहर टीम को कार्रवाई में मदद मिलती है।" : language === "gu" ? "સમસ્યાની જાણ કરો. સ્પષ્ટ વિગતો યોગ્ય શહેર ટીમને પગલાં લેવામાં મદદ કરે છે." : "Tell us what needs attention. A few clear details help the right city team understand what to do next."}</p></div>
           <form className="form-card" onSubmit={submit}>
             <div className="form-heading"><b>01</b><span><strong>What needs attention?</strong><small>Choose the closest match. Describe the issue in your own words.</small></span></div>
             <label className="field-title">Issue category <i>*</i></label>
@@ -312,13 +376,16 @@ function App() {
             <div className="form-heading location-heading"><b>02</b><span><strong>Where is it happening?</strong><small>A street, area, or nearby landmark is enough to get started.</small></span></div>
             <label className="field-title" htmlFor="place">Area or nearby landmark <i>*</i></label>
             <input id="place" value={place} onChange={e => setPlace(e.target.value)} maxLength={180} placeholder="Street, neighborhood, or a nearby place" required />
+            <label className="field-title" htmlFor="issue-photo">Issue photo <small>Optional · JPEG, PNG, or WebP · maximum 5 MB</small></label><input id="issue-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0]||null;if(f&&f.size>5*1024*1024){setPhotoFile(null);setPhotoMessage("Choose an image no larger than 5 MB.");e.target.value="";}else{setPhotoFile(f);setPhotoMessage(f?`${f.name} selected`:"");}}}/> {photoMessage && <small className="photo-feedback" role="status">{photoMessage}</small>}
+            <button type="button" className="secondary triage-button" onClick={checkReport} disabled={triageBusy || !title.trim() || !description.trim() || !place.trim()}>{triageBusy ? "Checking…" : "✳ Check category & similar reports"}</button>{triage && <aside className="triage-result"><b>Suggested category: {categoryLabels[triage.suggested_category]}</b><small>{triage.reason} Confidence: {Math.round(triage.confidence*100)}% (prototype)</small>{triage.possible_duplicate && <small className="duplicate-note">A similar report may already exist nearby. Check before submitting; no other report details are shown.</small>}<button type="button" className="text-button" onClick={()=>setCategory(categories[Object.values(categoryValues).indexOf(triage.suggested_category)] || categories[4])}>Use suggested category</button></aside>}{triageError && <p className="form-error">{triageError}</p>}
+            <div className="geo-tools"><button type="button" className="secondary" onClick={locateReport}>⌖ Add my approximate map pin</button>{coords && <button type="button" className="text-button" onClick={() => {setCoords(null);setGeoMessage("Map pin removed.");}}>Remove pin</button>}<small>{geoMessage || "Optional. Your location is only added if you choose to share it."}</small></div>
             <label className="field-title" htmlFor="contact">Email or phone for follow-up <small>Optional. Stored separately and kept out of public tracking details.</small></label>
             <input id="contact" value={contact} onChange={e => setContact(e.target.value)} maxLength={180} placeholder="Only if you would like a direct reply" />
             <aside className="demo-note"><b>✳</b><span><strong>Local portfolio prototype:</strong> Your report is saved in the local CivicLens database. This is not an official city service and is not for emergencies.</span></aside>
             {submitError && <p className="form-error" role="alert">{submitError}</p>}<button className="primary submit" type="submit" disabled={isSubmitting || !!submission}>{isSubmitting ? "Submitting…" : submission ? "Report submitted" : "Submit report"} <span>→</span></button>
             <small className="disclaimer">♧ &nbsp; Please do not use this service for emergencies.</small>
           </form>
-          {submission && <article className="result submission-success" role="status" aria-live="polite"><small>REPORT RECEIVED · SAVE THIS PRIVATE CODE</small><h2>Thank you for helping your city.</h2><p>{submission.message}</p><div className="submission-details"><span><small>REFERENCE NUMBER</small><b>{submission.reference_code}</b></span><span><small>ISSUE</small><b>{submission.title}</b></span><span><small>AREA</small><b>{submission.place}</b></span></div><div className="private-code"><span><small>PRIVATE TRACKING CODE · SAVE IT NOW</small><b>{submission.tracking_code}</b></span><button onClick={copyTrackingCode} type="button">Copy code</button></div><p className="copy-feedback" aria-live="polite">{copyFeedback || "This code is shown only once. Save it somewhere private before leaving this page."}</p><button className="primary" onClick={() => navigate("track")} type="button">Continue to tracking <span>→</span></button></article>}
+          {submission && <article className="result submission-success" role="status" aria-live="polite"><small>REPORT RECEIVED · SAVE THIS PRIVATE CODE</small><h2>Thank you for helping your city.</h2><p>{submission.message}</p>{photoMessage && <p className="photo-feedback" role="status">{photoMessage}</p>}<div className="submission-details"><span><small>REFERENCE NUMBER</small><b>{submission.reference_code}</b></span><span><small>ISSUE</small><b>{submission.title}</b></span><span><small>AREA</small><b>{submission.place}</b></span></div><div className="private-code"><span><small>PRIVATE TRACKING CODE · SAVE IT NOW</small><b>{submission.tracking_code}</b></span><button onClick={copyTrackingCode} type="button">Copy code</button></div><p className="copy-feedback" aria-live="polite">{copyFeedback || "This code is shown only once. Save it somewhere private before leaving this page."}</p><button className="primary" onClick={() => navigate("track")} type="button">Continue to tracking <span>→</span></button></article>}
         </section>}
 
         {page === "track" && <section className="page track-page">
@@ -328,9 +395,9 @@ function App() {
             <form className="form-card track-form" onSubmit={findReport}>
               <div className="form-heading"><b>⌕</b><span><strong>Find your report</strong><small>Both details are needed to protect your report.</small></span></div>
               <label className="field-title" htmlFor="reference">Reference number</label>
-              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); }} placeholder="e.g. CL-2026-123456" required />
+              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder="e.g. CL-2026-123456" required />
               <label className="field-title" htmlFor="code">Private tracking code</label>
-              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); }} placeholder="Private code shown after submission" autoComplete="off" required />
+              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder="Private code shown after submission" autoComplete="off" required />
               <button className="primary submit" type="submit" disabled={isTracking}>{isTracking ? "Checking…" : "View report status"} <span>→</span></button>{trackingError && <p className="form-error" role="alert">{trackingError}</p>}
               <small className="disclaimer">♧ &nbsp; Your report details remain private.</small>
             </form>
@@ -341,11 +408,13 @@ function App() {
           <div className="admin-heading"><div><small>STAFF WORKSPACE · PROTECTED</small><h1>Review city reports.</h1><p>Help residents follow progress with clear, public updates.</p></div>{adminUser && <div className="admin-account"><span>Signed in as <b>{adminUser}</b></span><button className="secondary" onClick={adminLogout}>Sign out</button></div>}</div>
           {adminError && <p className="form-error" role="alert">{adminError}</p>}
           {!adminUser ? <form className="form-card admin-login" onSubmit={adminLogin}><div className="form-heading"><b>↗</b><span><strong>Staff sign in</strong><small>Staff accounts are created locally by the project administrator.</small></span></div><label className="field-title" htmlFor="admin-email">Work email</label><input id="admin-email" type="email" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} autoComplete="username" required/><label className="field-title" htmlFor="admin-password">Password</label><input id="admin-password" type="password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} autoComplete="current-password" required/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Signing in…" : "Sign in"} <span>→</span></button><small className="disclaimer">Protected local portfolio workspace. No public staff registration.</small></form> : <>
+            {analytics && <section className="analytics-panel"><div className="section-head"><div><small>LIVE CIVIC DATA · STAFF ONLY</small><h2>City issue overview</h2></div><span className="live-indicator">● Updated from reports</span></div><div className="analytics-cards"><article><small>Total reports</small><strong>{analytics.total}</strong></article><article><small>Open</small><strong>{analytics.open}</strong></article><article><small>Resolved</small><strong>{analytics.resolved}</strong></article><article><small>Resolution rate</small><strong>{analytics.resolution_rate}%</strong></article></div><div className="analytics-grid"><div className="analytics-map"><h3>Reported locations <small>{analytics.map_points.length} shared pins</small></h3><svg viewBox="0 0 600 320" role="img" aria-label="Staff-only map plot of reports where residents shared a location"><rect width="600" height="320" rx="12" fill="#eef3e9"/><path d="M-20 80L620 220M80-20L210 340M440-20L340 340M-10 270L610 70M270-20L370 340" stroke="white" strokeWidth="18"/><path d="M-20 80L620 220M80-20L210 340M440-20L340 340M-10 270L610 70M270-20L370 340" stroke="#d9e3d3" strokeWidth="2"/>{analytics.map_points.map(point => { const x=Math.max(16,Math.min(584,(point.longitude-72.45)*2200)); const y=Math.max(16,Math.min(304,(23.11-point.latitude)*1800)); return <g key={point.id}><title>{point.title} · {point.status}</title><circle cx={x} cy={y} r="13" fill="#d9e8d3"/><circle cx={x} cy={y} r="7" fill={point.status === "resolved" || point.status === "closed" ? "#739a72" : "#c18a4c"}/></g>;})}<text x="24" y="294" fill="#708271" fontSize="11">AHMEDABAD · OPT-IN LOCATIONS</text></svg><p>Only coordinates residents explicitly choose to share appear here. Pins are visible to staff only.</p></div><div className="category-analytics"><h3>Reports by category</h3>{Object.entries(analytics.by_category).map(([key,value])=><div className="category-bar" key={key}><span>{categoryLabels[key as Category] || key}</span><b>{value}</b><i><em style={{width:`${Math.max(2,analytics.total ? value/analytics.total*100 : 0)}%`}}/></i></div>)}</div></div></section>}
             <div className="admin-toolbar"><label>Review queue <select value={adminFilter} onChange={e => setAdminFilter(e.target.value as ComplaintStatus | "all")}><option value="submitted">Submitted</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All reports</option></select></label><span>{adminQueue.length} shown · newest first</span></div>
             <div className="admin-layout"><section className="admin-queue" aria-label="Complaint review queue">{adminQueue.map(item => <button className={selectedAdmin?.id === item.id ? "admin-row selected" : "admin-row"} key={item.id} onClick={() => openAdminComplaint(item)}><span><b>{item.title}</b><small>{item.reference_code} · {item.location_text}</small></span><em>{statusLabels[item.status]}</em></button>)}{!adminQueue.length && <div className="admin-empty"><b>No reports in this view.</b><small>Try another status filter.</small></div>}</section>
-              {selectedAdmin ? <article className="admin-detail"><div className="admin-detail-head"><div><small>{selectedAdmin.reference_code} · {categoryLabels[selectedAdmin.category]}</small><h2>{selectedAdmin.title}</h2><p>{selectedAdmin.location_text}</p></div><b className="admin-status">{statusLabels[selectedAdmin.status]}</b></div><p className="admin-description">{selectedAdmin.description}</p><div className="admin-contact"><small>FOLLOW-UP CONTACT · STAFF ONLY</small><b>{selectedAdmin.contact_value || "None provided"}</b>{selectedAdmin.contact_type && <small>{selectedAdmin.contact_type}</small>}</div><div className="timeline"><h3>Public timeline</h3>{selectedAdmin.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div>{nextStatuses[selectedAdmin.status].length ? <form className="admin-update" onSubmit={saveAdminStatus}><h3>Post a status update</h3><label className="field-title" htmlFor="next-status">New status</label><select id="next-status" value={adminNextStatus} onChange={e => setAdminNextStatus(e.target.value as ComplaintStatus)}>{nextStatuses[selectedAdmin.status].map(value=><option key={value} value={value}>{statusLabels[value]}</option>)}</select><label className="field-title" htmlFor="public-update">Message for the resident</label><textarea id="public-update" value={adminMessage} onChange={e => setAdminMessage(e.target.value)} maxLength={500} minLength={5} rows={3} required placeholder="Explain what the resident can expect next."/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Saving…" : "Save public update"} <span>→</span></button></form> : <p className="disclaimer">This report is closed; no further status change is available.</p>}</article> : <aside className="admin-detail admin-empty"><b>Select a report to review.</b><small>Its contact details and public timeline will appear here.</small></aside>}</div>
+              {selectedAdmin ? <article className="admin-detail"><div className="admin-detail-head"><div><small>{selectedAdmin.reference_code} · {categoryLabels[selectedAdmin.category]}</small><h2>{selectedAdmin.title}</h2><p>{selectedAdmin.location_text}</p></div><b className="admin-status">{statusLabels[selectedAdmin.status]}</b></div><p className="admin-description">{selectedAdmin.description}</p>{selectedAdmin.has_photo && <img className="report-photo" src={`${API_BASE}/api/v1/admin/complaints/${selectedAdmin.id}/photo`} alt="Photo submitted with this report"/>}<div className="admin-contact"><small>FOLLOW-UP CONTACT · STAFF ONLY</small><b>{selectedAdmin.contact_value || "None provided"}</b>{selectedAdmin.contact_type && <small>{selectedAdmin.contact_type}</small>}</div><div className="timeline"><h3>Public timeline</h3>{selectedAdmin.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div>{nextStatuses[selectedAdmin.status].length ? <form className="admin-update" onSubmit={saveAdminStatus}><h3>Post a status update</h3><label className="field-title" htmlFor="next-status">New status</label><select id="next-status" value={adminNextStatus} onChange={e => setAdminNextStatus(e.target.value as ComplaintStatus)}>{nextStatuses[selectedAdmin.status].map(value=><option key={value} value={value}>{statusLabels[value]}</option>)}</select><label className="field-title" htmlFor="public-update">Message for the resident</label><textarea id="public-update" value={adminMessage} onChange={e => setAdminMessage(e.target.value)} maxLength={500} minLength={5} rows={3} required placeholder="Explain what the resident can expect next."/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Saving…" : "Save public update"} <span>→</span></button></form> : <p className="disclaimer">This report is closed; no further status change is available.</p>}</article> : <aside className="admin-detail admin-empty"><b>Select a report to review.</b><small>Its contact details and public timeline will appear here.</small></aside>}</div>
           </>}
         </section>}      </main>
+      <div className="assistant-wrap"><button className="assistant-launch" onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen}>✳ <span>{language === "hi" ? "सहायक" : language === "gu" ? "સહાયક" : "City guide"}</span></button>{assistantOpen && <section className="assistant-card"><div><b>CivicLens Guide</b><button onClick={() => setAssistantOpen(false)} aria-label="Close guide">×</button></div><p>{language === "hi" ? "रिपोर्ट, स्थिति या सेवाओं के बारे में पूछें।" : language === "gu" ? "રિપોર્ટ, સ્થિતિ અથવા સેવાઓ વિશે પૂછો." : "Ask about reporting, tracking, or city services."}</p>{assistantAnswer && <blockquote>{assistantAnswer}</blockquote>}<form onSubmit={answerAssistant}><input value={assistantQuestion} onChange={e=>setAssistantQuestion(e.target.value)} placeholder={language === "hi" ? "अपना सवाल लिखें" : language === "gu" ? "તમારો પ્રશ્ન લખો" : "Type your question"} required/><button className="primary" type="submit">→</button></form><small>Multilingual FAQ prototype · EN / ગુજરાતી / हिन्दी</small></section>}</div>
 
       <footer className="footer"><b>CivicLens</b><span>A clearer path between citizens and city services.</span><small>EN　 ગુજરાતી　 हिन्दी　 ·　 Portfolio prototype</small></footer>
     </div>
