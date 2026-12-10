@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Literal
 import re
+import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -29,14 +30,12 @@ class ComplaintCreateRequest(BaseModel):
         if self.contact_type == "phone" and self.contact_value:
             if not re.fullmatch(r"\+?[0-9 ().-]{7,24}", self.contact_value):
                 raise ValueError("Enter a phone number using digits and common separators.")
-            digits = re.sub(r"\D", "", self.contact_value)
-            if not 7 <= len(digits) <= 15:
+            if not 7 <= len(re.sub(r"\D", "", self.contact_value)) <= 15:
                 raise ValueError("Phone numbers must contain between 7 and 15 digits.")
         return self
 
 
 class ComplaintCreateResponse(BaseModel):
-    """One-time submission result; only a hash of the code is stored."""
     reference_code: str
     tracking_code: str
     status: ComplaintStatus
@@ -44,7 +43,6 @@ class ComplaintCreateResponse(BaseModel):
 
 
 class ComplaintTrackRequest(BaseModel):
-    """Private lookup credentials are sent in a POST body, never a URL."""
     model_config = ConfigDict(str_strip_whitespace=True)
     reference_code: str = Field(min_length=10, max_length=20)
     tracking_code: str = Field(min_length=32, max_length=64)
@@ -73,3 +71,55 @@ class ComplaintTrackResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     timeline: list[PublicStatusEvent]
+
+
+class AdminLoginRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class AdminSessionResponse(BaseModel):
+    email: str
+    authenticated: Literal[True] = True
+
+
+class AdminComplaintSummary(BaseModel):
+    id: uuid.UUID
+    reference_code: str
+    category: ComplaintCategory
+    title: str
+    location_text: str
+    status: ComplaintStatus
+    created_at: datetime
+
+
+class AdminQueueResponse(BaseModel):
+    items: list[AdminComplaintSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class AdminComplaintDetail(AdminComplaintSummary):
+    description: str
+    updated_at: datetime
+    contact_type: ContactType | None = None
+    contact_value: str | None = None
+    timeline: list[PublicStatusEvent]
+
+
+class AdminStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    status: ComplaintStatus
+    public_message: str = Field(min_length=5, max_length=500)
+
+
+class AdminStatusUpdateResponse(BaseModel):
+    complaint: AdminComplaintSummary
+    event: PublicStatusEvent

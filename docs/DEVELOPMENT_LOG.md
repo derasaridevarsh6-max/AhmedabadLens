@@ -141,3 +141,14 @@ The React + TypeScript interface is a responsive visual prototype. Submissions a
 - Limitation: There is not yet an automated regression test suite, request rate limiting, staff authentication, or admin status-update flow.
 - Next small step: Add admin review and status transitions, with authentication and an append-only public timeline.
 - Git commit: feat: connect citizen submission and tracking flow.
+
+## Session 7 — 2026-12-10
+
+- Goal: Build the staff review workspace and protect status updates.
+- Completed: Added staff accounts with salted scrypt password hashes; a private CLI account-creation command; rate-limited sign-in; signed, HTTP-only, SameSite=Strict sessions; a filtered staff queue; private case detail; and validated status transitions with actor-attributed public timeline events. Staff contact details are excluded from citizen tracking responses. Status-event deletion no longer cascades with complaint deletion.
+- Concepts learned: A password hash is not reversible; signed sessions detect tampering; cookie flags reduce browser exposure; database foreign keys and atomic commits protect the audit trail.
+- Local setup: Generated a private session-signing key in the ignored `backend/.env` without displaying the file contents. The first staff account still needs to be created with `python -m app.cli create-admin`; enter its password only in the hidden terminal prompt.
+- Verification: Alembic applied revision `1b51b9c1ae0a`; `alembic check` reported no schema drift; six unit/integration tests passed using rollback-only database transactions; frontend production build passed; API route and database health checks passed.
+- Remaining before public deployment: Put the API behind HTTPS, set `ADMIN_COOKIE_SECURE=true`, use shared rate limiting, add CSRF/origin review and authorization audit, and complete security review. Maps, AI, localization, and deployment are still outstanding.
+- Next small step: Create the local staff account, sign in, and review the dashboard in the browser; then move to map/analytics and multilingual AI slices.
+- Git commit: feat: add staff review dashboard and authentication.

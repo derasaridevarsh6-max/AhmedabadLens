@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import "./App.css";
 
-type Page = "home" | "report" | "track";
+type Page = "home" | "report" | "track" | "admin";
 type Category = "roads" | "water_drainage" | "waste_cleanliness" | "streetlights" | "other";
 type ComplaintStatus = "submitted" | "under_review" | "in_progress" | "resolved" | "closed";
 type CreateResponse = { reference_code: string; tracking_code: string; status: ComplaintStatus; message: string };
@@ -13,6 +13,13 @@ type TrackedComplaint = {
 };
 type Submission = CreateResponse & { title: string; place: string; categoryLabel: string };
 type ApiProblem = { detail?: string | { msg?: string }[] };
+type AdminSummary = { id: string; reference_code: string; category: Category; title: string; location_text: string; status: ComplaintStatus; created_at: string };
+type AdminDetail = AdminSummary & { description: string; updated_at: string; contact_type: "email" | "phone" | null; contact_value: string | null; timeline: TimelineEvent[] };
+type AdminQueue = { items: AdminSummary[]; total: number; limit: number; offset: number };
+const nextStatuses: Record<ComplaintStatus, ComplaintStatus[]> = {
+  submitted: ["under_review"], under_review: ["in_progress"], in_progress: ["resolved"],
+  resolved: ["in_progress", "closed"], closed: [],
+};
 
 const categories = ["Roads & sidewalks", "Water & drainage", "Waste & cleanliness", "Streetlights", "Other"];
 const categoryValues: Record<string, Category> = {
@@ -60,6 +67,16 @@ function App() {
   const [isTracking, setIsTracking] = useState(false);
   const [trackingError, setTrackingError] = useState("");
   const [lookup, setLookup] = useState(false);
+  const [adminUser, setAdminUser] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminQueue, setAdminQueue] = useState<AdminSummary[]>([]);
+  const [adminFilter, setAdminFilter] = useState<ComplaintStatus | "all">("submitted");
+  const [selectedAdmin, setSelectedAdmin] = useState<AdminDetail | null>(null);
+  const [adminNextStatus, setAdminNextStatus] = useState<ComplaintStatus>("under_review");
+  const [adminMessage, setAdminMessage] = useState("");
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [adminError, setAdminError] = useState("");
 
   function navigate(nextPage: Page) {
     if (submission) {
@@ -128,6 +145,87 @@ function App() {
       setIsTracking(false);
     }
   }
+  async function loadAdminQueue() {
+    const query = adminFilter === "all" ? "" : `?status=${adminFilter}`;
+    const response = await fetch(`${API_BASE}/api/v1/admin/complaints${query}`, { credentials: "include" });
+    if (!response.ok) throw new Error(await apiError(response));
+    const result = (await response.json()) as AdminQueue;
+    setAdminQueue(result.items);
+  }
+
+  async function checkAdminSession() {
+    setAdminError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/admin/session`, { credentials: "include" });
+      if (response.status === 401) { setAdminUser(""); return; }
+      if (!response.ok) throw new Error(await apiError(response));
+      const result = (await response.json()) as { email: string };
+      setAdminUser(result.email);
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Could not reach the CivicLens API.");
+    }
+  }
+
+  useEffect(() => {
+    if (page === "admin") void checkAdminSession();
+  }, [page]);
+
+  async function adminLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setAdminBusy(true); setAdminError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/admin/login`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+      });
+      if (!response.ok) throw new Error(await apiError(response));
+      const result = (await response.json()) as { email: string };
+      setAdminUser(result.email); setAdminPassword("");
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Sign-in failed. Please try again.");
+    } finally { setAdminBusy(false); }
+  }
+
+  async function adminLogout() {
+    await fetch(`${API_BASE}/api/v1/admin/logout`, { method: "POST", credentials: "include" });
+    setAdminUser(""); setAdminQueue([]); setSelectedAdmin(null); setAdminError("");
+  }
+
+  async function openAdminComplaint(item: AdminSummary) {
+    setAdminBusy(true); setAdminError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/admin/complaints/${item.id}`, { credentials: "include" });
+      if (!response.ok) throw new Error(await apiError(response));
+      const result = (await response.json()) as AdminDetail;
+      setSelectedAdmin(result);
+      setAdminNextStatus(nextStatuses[result.status][0] || result.status);
+      setAdminMessage("");
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Could not load this report.");
+    } finally { setAdminBusy(false); }
+  }
+
+  async function saveAdminStatus(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (!selectedAdmin) return;
+    setAdminBusy(true); setAdminError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/admin/complaints/${selectedAdmin.id}/status`, {
+        method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: adminNextStatus, public_message: adminMessage }),
+      });
+      if (!response.ok) throw new Error(await apiError(response));
+      const result = (await response.json()) as { complaint: AdminSummary; event: TimelineEvent };
+      setSelectedAdmin({ ...selectedAdmin, ...result.complaint, timeline: [...selectedAdmin.timeline, result.event] });
+      setAdminMessage("");
+      await loadAdminQueue();
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : "Could not save the status update.");
+    } finally { setAdminBusy(false); }
+  }
+  useEffect(() => {
+    if (page === "admin" && adminUser) {
+      void loadAdminQueue().catch(error => setAdminError(error instanceof Error ? error.message : "Could not load reports."));
+    }
+  }, [adminFilter, page, adminUser]);
   return (
     <div className="app">
       <a className="skip" href="#main">Skip to content</a>
@@ -139,8 +237,10 @@ function App() {
           <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>Explore</button>
           <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>City services</button>
           <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>Track a report</button>
+          <button className={page === "admin" ? "nav active" : "nav"} onClick={() => navigate("admin")}>Staff</button>
         </nav>
         <div className="languages">EN <i /> ગુજરાતી <i /> हिन्दी</div>
+        <button className="staff-shortcut" onClick={() => navigate("admin")}>Staff</button>
         <button className="my-reports" onClick={() => navigate("track")}>My reports <span>↗</span></button>
       </header>
 
@@ -237,7 +337,15 @@ function App() {
             <aside className="track-help"><b>♧</b><small>PRIVATE BY DESIGN</small><h2>Your report is yours to follow.</h2><p>Both the reference number and private code are needed so your report cannot be opened with the number alone.</p></aside>
           </div>
           {lookup && trackedReport && <article className="result tracking-result" role="status"><div><small>PRIVATE REPORT · {statusLabels[trackedReport.status].toUpperCase()}</small><h2>{trackedReport.title}</h2><p>{trackedReport.location_text} · {categoryLabels[trackedReport.category]}</p></div><strong className="status">● {statusLabels[trackedReport.status]}</strong><hr/><small>REFERENCE NUMBER</small><b>{trackedReport.reference_code}</b><p>{trackedReport.description}</p><div className="timeline"><h3>Status timeline</h3>{trackedReport.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div></article>}</section>}
-      </main>
+        {page === "admin" && <section className="page admin-page">
+          <div className="admin-heading"><div><small>STAFF WORKSPACE · PROTECTED</small><h1>Review city reports.</h1><p>Help residents follow progress with clear, public updates.</p></div>{adminUser && <div className="admin-account"><span>Signed in as <b>{adminUser}</b></span><button className="secondary" onClick={adminLogout}>Sign out</button></div>}</div>
+          {adminError && <p className="form-error" role="alert">{adminError}</p>}
+          {!adminUser ? <form className="form-card admin-login" onSubmit={adminLogin}><div className="form-heading"><b>↗</b><span><strong>Staff sign in</strong><small>Staff accounts are created locally by the project administrator.</small></span></div><label className="field-title" htmlFor="admin-email">Work email</label><input id="admin-email" type="email" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} autoComplete="username" required/><label className="field-title" htmlFor="admin-password">Password</label><input id="admin-password" type="password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} autoComplete="current-password" required/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Signing in…" : "Sign in"} <span>→</span></button><small className="disclaimer">Protected local portfolio workspace. No public staff registration.</small></form> : <>
+            <div className="admin-toolbar"><label>Review queue <select value={adminFilter} onChange={e => setAdminFilter(e.target.value as ComplaintStatus | "all")}><option value="submitted">Submitted</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All reports</option></select></label><span>{adminQueue.length} shown · newest first</span></div>
+            <div className="admin-layout"><section className="admin-queue" aria-label="Complaint review queue">{adminQueue.map(item => <button className={selectedAdmin?.id === item.id ? "admin-row selected" : "admin-row"} key={item.id} onClick={() => openAdminComplaint(item)}><span><b>{item.title}</b><small>{item.reference_code} · {item.location_text}</small></span><em>{statusLabels[item.status]}</em></button>)}{!adminQueue.length && <div className="admin-empty"><b>No reports in this view.</b><small>Try another status filter.</small></div>}</section>
+              {selectedAdmin ? <article className="admin-detail"><div className="admin-detail-head"><div><small>{selectedAdmin.reference_code} · {categoryLabels[selectedAdmin.category]}</small><h2>{selectedAdmin.title}</h2><p>{selectedAdmin.location_text}</p></div><b className="admin-status">{statusLabels[selectedAdmin.status]}</b></div><p className="admin-description">{selectedAdmin.description}</p><div className="admin-contact"><small>FOLLOW-UP CONTACT · STAFF ONLY</small><b>{selectedAdmin.contact_value || "None provided"}</b>{selectedAdmin.contact_type && <small>{selectedAdmin.contact_type}</small>}</div><div className="timeline"><h3>Public timeline</h3>{selectedAdmin.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div>{nextStatuses[selectedAdmin.status].length ? <form className="admin-update" onSubmit={saveAdminStatus}><h3>Post a status update</h3><label className="field-title" htmlFor="next-status">New status</label><select id="next-status" value={adminNextStatus} onChange={e => setAdminNextStatus(e.target.value as ComplaintStatus)}>{nextStatuses[selectedAdmin.status].map(value=><option key={value} value={value}>{statusLabels[value]}</option>)}</select><label className="field-title" htmlFor="public-update">Message for the resident</label><textarea id="public-update" value={adminMessage} onChange={e => setAdminMessage(e.target.value)} maxLength={500} minLength={5} rows={3} required placeholder="Explain what the resident can expect next."/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Saving…" : "Save public update"} <span>→</span></button></form> : <p className="disclaimer">This report is closed; no further status change is available.</p>}</article> : <aside className="admin-detail admin-empty"><b>Select a report to review.</b><small>Its contact details and public timeline will appear here.</small></aside>}</div>
+          </>}
+        </section>}      </main>
 
       <footer className="footer"><b>CivicLens</b><span>A clearer path between citizens and city services.</span><small>EN　 ગુજરાતી　 हिन्दी　 ·　 Portfolio prototype</small></footer>
     </div>

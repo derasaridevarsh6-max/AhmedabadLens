@@ -1,0 +1,130 @@
+import hashlib
+import unittest
+import uuid
+
+from fastapi import HTTPException, Request, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import engine
+from app.models import Complaint, ComplaintContact, StaffUser, StatusEvent
+from app.routers.admin import is_allowed_transition, login, update_status
+from app.routers.complaints import track_complaint
+from app.schemas import (
+    AdminLoginRequest, AdminStatusUpdateRequest, ComplaintCreateRequest,
+    ComplaintTrackRequest,
+)
+from app.security import hash_password, read_session_token, verify_password
+from app.services.complaints import create_complaint, find_tracked_complaint
+from app.settings import settings
+
+
+class SecurityUnitTests(unittest.TestCase):
+    def test_password_hash_is_salted_and_verifiable(self) -> None:
+        first = hash_password("a-long-local-admin-password")
+        second = hash_password("a-long-local-admin-password")
+        self.assertNotEqual(first, second)
+        self.assertTrue(verify_password("a-long-local-admin-password", first))
+        self.assertFalse(verify_password("wrong-password", first))
+
+    def test_signed_sessions_reject_tampering_and_expiry(self) -> None:
+        user_id = uuid.uuid4()
+        secret = "a" * 48
+        token = __import__("app.security", fromlist=["make_session_token"]).make_session_token(user_id, secret, 300)
+        self.assertEqual(read_session_token(token, secret), user_id)
+        self.assertIsNone(read_session_token(token + "x", secret))
+        expired = __import__("app.security", fromlist=["make_session_token"]).make_session_token(user_id, secret, -1)
+        self.assertIsNone(read_session_token(expired, secret))
+
+    def test_only_documented_status_transitions_are_allowed(self) -> None:
+        self.assertTrue(is_allowed_transition("submitted", "under_review"))
+        self.assertTrue(is_allowed_transition("resolved", "in_progress"))
+        self.assertTrue(is_allowed_transition("resolved", "closed"))
+        self.assertFalse(is_allowed_transition("submitted", "resolved"))
+        self.assertFalse(is_allowed_transition("closed", "in_progress"))
+
+
+class DatabaseWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.connection = engine.connect()
+        self.outer_transaction = self.connection.begin()
+        self.session = Session(bind=self.connection, join_transaction_mode="create_savepoint")
+
+    def tearDown(self) -> None:
+        self.session.close()
+        self.outer_transaction.rollback()
+        self.connection.close()
+
+    def make_request(self) -> ComplaintCreateRequest:
+        return ComplaintCreateRequest(
+            category="roads", title="Pothole near the library",
+            description="A deep pothole is affecting the left lane.",
+            location_text="CivicLens local test location",
+            contact_type="email", contact_value="resident@example.test",
+        )
+
+    def test_create_private_tracking_and_public_projection(self) -> None:
+        complaint, secret = create_complaint(self.session, self.make_request())
+        stored_hash = self.session.scalar(select(Complaint.tracking_secret_hash).where(
+            Complaint.id == complaint.id))
+        self.assertEqual(stored_hash, hashlib.sha256(secret.encode()).digest())
+        self.assertIsNotNone(self.session.get(ComplaintContact, complaint.id))
+        events = self.session.scalars(select(StatusEvent).where(
+            StatusEvent.complaint_id == complaint.id)).all()
+        self.assertEqual(len(events), 1)
+        self.assertIsNone(events[0].from_status)
+        self.assertEqual(events[0].to_status, "submitted")
+        self.assertIsNotNone(find_tracked_complaint(self.session, complaint.reference_code, secret))
+        self.assertIsNone(find_tracked_complaint(self.session, complaint.reference_code, secret + "x"))
+        public = track_complaint(ComplaintTrackRequest(
+            reference_code=complaint.reference_code, tracking_code=secret), Response(), self.session)
+        self.assertNotIn("contact_value", public.model_dump())
+        self.assertEqual(public.timeline[0].to_status, "submitted")
+
+    def test_staff_login_uses_salted_hash_and_http_only_cookie(self) -> None:
+        staff = StaffUser(email=f"staff-{uuid.uuid4()}@civiclens.local", password_hash=hash_password("a-secure-local-password"))
+        self.session.add(staff)
+        self.session.flush()
+        request = Request({
+            "type": "http", "method": "POST", "path": "/api/v1/admin/login",
+            "headers": [], "query_string": b"", "scheme": "http",
+            "server": ("127.0.0.1", 8000), "client": ("127.0.0.1", 45678),
+            "root_path": "", "http_version": "1.1",
+        })
+        response = Response()
+        result = login(AdminLoginRequest(email=staff.email, password="a-secure-local-password"), request, response, self.session)
+        self.assertEqual(result.email, staff.email)
+        cookie = response.headers["set-cookie"]
+        self.assertIn("httponly", cookie.lower())
+        self.assertIn("samesite=strict", cookie.lower())
+        token = cookie.split(";", 1)[0].split("=", 1)[1]
+        self.assertEqual(read_session_token(token, settings.admin_session_secret), staff.id)
+
+    def test_status_change_is_audited_and_invalid_jump_is_rejected(self) -> None:
+        staff = StaffUser(email=f"staff-{uuid.uuid4()}@civiclens.local", password_hash=hash_password("another-long-password"))
+        self.session.add(staff)
+        self.session.flush()
+        complaint, _ = create_complaint(self.session, self.make_request())
+        result = update_status(
+            complaint.id,
+            AdminStatusUpdateRequest(status="under_review", public_message="A city team is reviewing the report."),
+            Response(), self.session, staff,
+        )
+        self.assertEqual(result.complaint.status, "under_review")
+        self.assertEqual(result.event.from_status, "submitted")
+        self.assertEqual(result.event.to_status, "under_review")
+        audit_event = self.session.scalar(select(StatusEvent).where(
+            StatusEvent.complaint_id == complaint.id, StatusEvent.to_status == "under_review"))
+        self.assertEqual(audit_event.actor_type, "staff")
+        self.assertEqual(audit_event.actor_id, staff.id)
+        with self.assertRaises(HTTPException) as error:
+            update_status(
+                complaint.id,
+                AdminStatusUpdateRequest(status="closed", public_message="Closing this report."),
+                Response(), self.session, staff,
+            )
+        self.assertEqual(error.exception.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

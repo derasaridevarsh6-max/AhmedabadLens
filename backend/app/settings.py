@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     db_port: int = 5432
     db_name: str = "civiclens"
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+    admin_session_secret: str | None = None
+    admin_cookie_secure: bool = False
+    admin_session_ttl_seconds: int = 14400
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",

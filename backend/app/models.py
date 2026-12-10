@@ -55,9 +55,7 @@ class Complaint(Base):
     contact: Mapped["ComplaintContact | None"] = relationship(
         back_populates="complaint", cascade="all, delete-orphan", uselist=False
     )
-    status_events: Mapped[list["StatusEvent"]] = relationship(
-        back_populates="complaint", cascade="all, delete-orphan"
-    )
+    status_events: Mapped[list["StatusEvent"]] = relationship(back_populates="complaint", order_by="StatusEvent.created_at")
 
 
 class ComplaintContact(Base):
@@ -95,15 +93,28 @@ class StatusEvent(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     complaint_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("complaints.id", ondelete="CASCADE"), nullable=False
+        Uuid, ForeignKey("complaints.id", name="fk_status_events_complaint_id_complaints"), nullable=False
     )
     from_status: Mapped[str | None] = mapped_column(String(20))
     to_status: Mapped[str] = mapped_column(String(20), nullable=False)
     public_message: Mapped[str] = mapped_column(Text, nullable=False)
     actor_type: Mapped[str] = mapped_column(String(10), nullable=False)
-    actor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("staff_users.id", ondelete="SET NULL", name="fk_status_events_actor_staff_user_id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
     complaint: Mapped[Complaint] = relationship(back_populates="status_events")
+
+
+class StaffUser(Base):
+    __tablename__ = "staff_users"
+    __table_args__ = (Index("ix_staff_users_email", "email", unique=True),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
