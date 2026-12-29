@@ -133,6 +133,7 @@ class AdminStatusUpdateResponse(BaseModel):
 
 class ComplaintTriageRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    use_ai: bool = False
     title: str = Field(min_length=1, max_length=90)
     description: str = Field(min_length=1, max_length=1000)
     location_text: str = Field(min_length=1, max_length=180)
@@ -141,4 +142,5 @@ class ComplaintTriageResponse(BaseModel):
     suggested_category: ComplaintCategory
     confidence: float
     reason: str
+    method: Literal["ai", "rules"] = "rules"
     possible_duplicate: bool

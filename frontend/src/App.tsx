@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
+import "leaflet/dist/leaflet.css";
 import "./App.css";
+import { categoryText, copy, statusText, type Language } from "./translations";
 
 type Page = "home" | "report" | "track" | "admin";
-type Language = "en" | "hi" | "gu";
-type Triage = { suggested_category:Category; confidence:number; reason:string; possible_duplicate:boolean };
+type Triage = { suggested_category:Category; confidence:number; reason:string; method:"ai"|"rules"; possible_duplicate:boolean };
 type Analytics = { total:number; open:number; resolved:number; resolution_rate:number; by_status:Record<string,number>; by_category:Record<string,number>; map_points:{id:string; title:string; location_text:string; category:Category; status:ComplaintStatus; latitude:number; longitude:number}[] };
 type Category = "roads" | "water_drainage" | "waste_cleanliness" | "streetlights" | "other";
 type ComplaintStatus = "submitted" | "under_review" | "in_progress" | "resolved" | "closed";
@@ -29,15 +31,7 @@ const categoryValues: Record<string, Category> = {
   "Roads & sidewalks": "roads", "Water & drainage": "water_drainage",
   "Waste & cleanliness": "waste_cleanliness", Streetlights: "streetlights", Other: "other",
 };
-const categoryLabels: Record<Category, string> = {
-  roads: "Roads & sidewalks", water_drainage: "Water & drainage",
-  waste_cleanliness: "Waste & cleanliness", streetlights: "Streetlights", other: "Other",
-};
-const statusLabels: Record<ComplaintStatus, string> = {
-  submitted: "Submitted", under_review: "Under review", in_progress: "In progress",
-  resolved: "Resolved", closed: "Closed",
-};
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 async function apiError(response: Response): Promise<string> {
   try {
@@ -56,9 +50,14 @@ async function apiError(response: Response): Promise<string> {
 function App() {
   const [page, setPage] = useState<Page>("home");
   const [language, setLanguage] = useState<Language>("en");
+  const ui=copy[language];
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantQuestion, setAssistantQuestion] = useState("");
   const [assistantAnswer, setAssistantAnswer] = useState("");
+  const [assistantUseAi, setAssistantUseAi] = useState(false);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantMode, setAssistantMode] = useState<"ai"|"faq"|"">("");
+  const [triageUseAi, setTriageUseAi] = useState(false);
   const [coords, setCoords] = useState<{latitude:number;longitude:number}|null>(null);
   const [geoMessage, setGeoMessage] = useState("");
   const [triage, setTriage] = useState<Triage|null>(null);
@@ -174,7 +173,7 @@ function App() {
   async function checkReport() {
     setTriageBusy(true); setTriageError(""); setTriage(null);
     try {
-      const response = await fetch(`${API_BASE}/api/v1/complaints/check`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({title,description,location_text:place}) });
+      const response = await fetch(`${API_BASE}/api/v1/complaints/check`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({title,description,location_text:place,use_ai:triageUseAi}) });
       if (!response.ok) throw new Error(await apiError(response));
       setTriage(await response.json() as Triage);
     } catch(error) { setTriageError(error instanceof Error ? error.message : "Could not check this report."); }
@@ -196,16 +195,15 @@ function App() {
     setAnalytics(await response.json() as Analytics);
   }
 
-  function answerAssistant(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const q=assistantQuestion.toLowerCase();
-    const answers:Record<Language,string[]> = {
-      en:["To report an issue, choose City services and describe what happened and where. A tracking reference and private code are shown once after submission.","Use Track a report with both your reference number and private code. Staff updates appear in its status timeline.","For immediate danger or emergencies, contact the appropriate emergency service; CivicLens is a portfolio prototype."],
-      hi:["समस्या दर्ज करने के लिए City services चुनें और समस्या तथा स्थान का विवरण दें। जमा करने के बाद रेफरेंस नंबर और निजी कोड एक बार दिखेंगे।","Track a report में रेफरेंस नंबर और निजी कोड दोनों डालें। स्थिति की जानकारी टाइमलाइन में दिखेगी।","तत्काल खतरे या आपातकाल में संबंधित आपातकालीन सेवा से संपर्क करें; CivicLens एक पोर्टफोलियो प्रोटोटाइप है।"],
-      gu:["સમસ્યા નોંધાવવા City services પસંદ કરો અને સમસ્યા તથા સ્થળની વિગતો આપો. સબમિટ કર્યા પછી રેફરન્સ નંબર અને ખાનગી કોડ એક જ વાર દેખાશે.","Track a report માં રેફરન્સ નંબર અને ખાનગી કોડ બંને દાખલ કરો. સ્થિતિની માહિતી ટાઇમલાઇનમાં દેખાશે.","તાત્કાલિક જોખમ કે કટોકટીમાં યોગ્ય કટોકટી સેવાનો સંપર્ક કરો; CivicLens પોર્ટફોલિયો પ્રોટોટાઇપ છે."]
-    };
-    const idx=/track|status|स्थिति|ટ્રેક|સ્થિતિ/.test(q)?1:/emergency|danger|आपात|ખતરો|કટોકટી/.test(q)?2:0;
-    setAssistantAnswer(answers[language][idx]);
+  async function answerAssistant(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setAssistantBusy(true); setAssistantAnswer(""); setAssistantMode("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/assistant/chat`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:assistantQuestion,language,use_ai:assistantUseAi})});
+      if (!response.ok) throw new Error(await apiError(response));
+      const result=await response.json() as {reply:string;mode:"ai"|"faq"};
+      setAssistantAnswer(result.reply); setAssistantMode(result.mode);
+    } catch { setAssistantAnswer(language === "hi" ? "सहायक अभी उपलब्ध नहीं है। कृपया थोड़ी देर बाद फिर प्रयास करें।" : language === "gu" ? "સહાયક અત્યારે ઉપલબ્ધ નથી. થોડી વાર પછી ફરી પ્રયાસ કરો." : "The guide is unavailable right now. Please try again shortly."); }
+    finally { setAssistantBusy(false); }
   }
 
   async function loadAdminQueue() {
@@ -298,13 +296,13 @@ function App() {
           <span className="brand-mark">✳</span><span>Civic<span className="brand-soft">Lens</span><small>SMART CITY ASSISTANT</small></span>
         </button>
         <nav aria-label="Main navigation">
-          <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>{language === "hi" ? "देखें" : language === "gu" ? "અન્વેષણ" : "Explore"}</button>
-          <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>{language === "hi" ? "नागरिक सेवाएँ" : language === "gu" ? "નાગરિક સેવાઓ" : "City services"}</button>
-          <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>{language === "hi" ? "रिपोर्ट ट्रैक करें" : language === "gu" ? "રિપોર્ટ ટ્રૅક કરો" : "Track a report"}</button>
-          <button className={page === "admin" ? "nav active" : "nav"} onClick={() => navigate("admin")}>Staff</button>
+          <button className={page === "home" ? "nav active" : "nav"} onClick={() => navigate("home")}>{ui.explore}</button>
+          <button className={page === "report" ? "nav active" : "nav"} onClick={() => navigate("report")}>{ui.services}</button>
+          <button className={page === "track" ? "nav active" : "nav"} onClick={() => navigate("track")}>{ui.track}</button>
+          <button className={page === "admin" ? "nav active" : "nav"} onClick={() => navigate("admin")}>{ui.staff}</button>
         </nav>
         <label className="language-select" aria-label="Choose language"><select value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">EN</option><option value="gu">ગુજરાતી</option><option value="hi">हिन्दी</option></select></label>
-        <button className="staff-shortcut" onClick={() => navigate("admin")}>Staff</button>
+        <button className="staff-shortcut" onClick={() => navigate("admin")}>{ui.staff}</button>
         <button className="my-reports" onClick={() => navigate("track")}>My reports <span>↗</span></button>
       </header>
 
@@ -312,12 +310,12 @@ function App() {
         {page === "home" && <>
           <section className="hero">
             <div className="hero-text">
-              <div className="eyebrow"><span /> A simpler way to care for your city</div>
-              <h1>Your voice can<br />shape <em>a better city.</em></h1>
-              <p>Report a local issue, follow its progress, and help your community move forward—one thoughtful action at a time.</p>
+              <div className="eyebrow"><span /> {ui.heroEyebrow}</div>
+              <h1>{ui.heroTitle}<br /><em>{ui.heroAccent}</em></h1>
+              <p>{ui.heroDescription}</p>
               <div className="hero-buttons">
-                <button className="primary" onClick={() => navigate("report")}>Report an issue <span>→</span></button>
-                <button className="secondary" onClick={() => navigate("track")}><b>⌕</b> Track your report</button>
+                <button className="primary" onClick={() => navigate("report")}>{ui.reportIssue} <span>→</span></button>
+                <button className="secondary" onClick={() => navigate("track")}><b>⌕</b> {ui.trackAction}</button>
               </div>
               <div className="trust">♧ <span>Thoughtful, transparent, community-first</span></div>
             </div>
@@ -343,80 +341,80 @@ function App() {
           </section>
 
           <section className="impact">
-            <div><small>A CITY THAT LISTENS</small><strong>Better together.</strong><label>Sample dashboard preview</label></div>
-            <div className="stat"><b className="round green">▤</b><span><strong>42</strong><small>Reports received</small></span><i>+8 this week</i></div>
-            <div className="stat"><b className="round sand">◷</b><span><strong>12</strong><small>In progress</small></span><i>Sample areas</i></div>
-            <div className="stat"><b className="round blue">✓</b><span><strong>86%</strong><small>Resolved</small></span><i>Demo data</i></div>
+            <div><small>{ui.cityListens}</small><strong>{ui.betterTogether}</strong><label>{ui.samplePreview}</label></div>
+            <div className="stat"><b className="round green">▤</b><span><strong>42</strong><small>{ui.reportsReceived}</small></span><i>+8 this week</i></div>
+            <div className="stat"><b className="round sand">◷</b><span><strong>12</strong><small>{ui.inProgress}</small></span><i>Sample areas</i></div>
+            <div className="stat"><b className="round blue">✓</b><span><strong>86%</strong><small>{ui.resolved}</small></span><i>Demo data</i></div>
           </section>
 
           <section className="services">
-            <div className="section-head"><div><small>HERE FOR YOUR NEIGHBORHOOD</small><h2>Make your next step a little easier.</h2></div><button onClick={() => navigate("report")}>Explore services <span>→</span></button></div>
+            <div className="section-head"><div><small>{ui.servicesEyebrow}</small><h2>{ui.servicesHeadline}</h2></div><button onClick={() => navigate("report")}>{ui.exploreServices} <span>→</span></button></div>
             <div className="service-grid">{categories.slice(0, 4).map((item, index) =>
               <button className="service" key={item} onClick={() => { setCategory(item); navigate("report"); }}>
-                <b className={"service-icon s" + index}>{["⌁", "◌", "♧", "☼"][index]}</b><strong>{item}</strong>
-                <small>{["Potholes, footpaths, and street repairs.", "Leaks, blocked drains, and supply concerns.", "Missed collection and public-space litter.", "Repairs for lights and safer streets."][index]}</small><span>›</span>
+                <b className={"service-icon s" + index}>{["⌁", "◌", "♧", "☼"][index]}</b><strong>{categoryText[language][categoryValues[item]]}</strong>
+                <small>{[ui.serviceRoads,ui.serviceWater,ui.serviceWaste,ui.serviceLights][index]}</small><span>›</span>
               </button>)}</div>
           </section>
-          <section className="cta"><span className="cta-mark">✳</span><div><small>YOUR CITY, YOUR VOICE</small><h2>Have something to report?</h2><p>It takes just a few minutes to let the right people know.</p></div><button onClick={() => navigate("report")}>Start a report <span>→</span></button></section>
+          <section className="cta"><span className="cta-mark">✳</span><div><small>YOUR CITY, YOUR VOICE</small><h2>{ui.ctaHeadline}</h2><p>{ui.ctaBody}</p></div><button onClick={() => navigate("report")}>{ui.startReport} <span>→</span></button></section>
         </>}
 
         {page === "report" && <section className="page">
-          <button className="back" onClick={() => navigate("home")}>← &nbsp; Back to explore</button>
-          <div className="page-title"><small>{language === "hi" ? "नागरिक सेवाएँ　/　नई रिपोर्ट" : language === "gu" ? "નાગરિક સેવાઓ　/　નવી રિપોર્ટ" : "CITIZEN SERVICES　/　NEW REPORT"}</small><h1>{language === "hi" ? <>आइए इसे<br /><em>मिलकर बेहतर करें।</em></> : language === "gu" ? <>ચાલો સાથે મળીને<br /><em>સુધારો કરીએ.</em></> : <>Let’s make this<br /><em>better, together.</em></>}</h1><p>{language === "hi" ? "समस्या बताएं। स्पष्ट जानकारी से सही शहर टीम को कार्रवाई में मदद मिलती है।" : language === "gu" ? "સમસ્યાની જાણ કરો. સ્પષ્ટ વિગતો યોગ્ય શહેર ટીમને પગલાં લેવામાં મદદ કરે છે." : "Tell us what needs attention. A few clear details help the right city team understand what to do next."}</p></div>
+          <button className="back" onClick={() => navigate("home")}>← &nbsp; {ui.back}</button>
+          <div className="page-title"><small>{ui.reportEyebrow}</small><h1>{ui.reportTitle}<br /><em>{ui.reportTitleAccent}</em></h1><p>{ui.reportIntro}</p></div>
           <form className="form-card" onSubmit={submit}>
-            <div className="form-heading"><b>01</b><span><strong>What needs attention?</strong><small>Choose the closest match. Describe the issue in your own words.</small></span></div>
-            <label className="field-title">Issue category <i>*</i></label>
-            <div className="category-grid">{categories.map((item, index) => <button type="button" key={item} className={category === item ? "category selected" : "category"} onClick={() => setCategory(item)} aria-pressed={category === item}><b className={"service-icon s" + index}>{["⌁", "◌", "♧", "☼", "· · ·"][index]}</b>{item}{category === item && <span>✓</span>}</button>)}</div>
-            <label className="field-title" htmlFor="title">Short title <i>*</i><small>Keep it clear and specific</small></label>
-            <input id="title" value={title} onChange={e => setTitle(e.target.value)} maxLength={90} placeholder="e.g. Pothole near the community library" required />
+            <div className="form-heading"><b>01</b><span><strong>{ui.issueDetails}</strong><small>{ui.issueHelp}</small></span></div>
+            <label className="field-title">{ui.category} <i>*</i></label>
+            <div className="category-grid">{categories.map((item, index) => <button type="button" key={item} className={category === item ? "category selected" : "category"} onClick={() => setCategory(item)} aria-pressed={category === item}><b className={"service-icon s" + index}>{["⌁", "◌", "♧", "☼", "· · ·"][index]}</b>{categoryText[language][categoryValues[item]]}{category === item && <span>✓</span>}</button>)}</div>
+            <label className="field-title" htmlFor="title">{ui.title} <i>*</i><small>{ui.titleHelp}</small></label>
+            <input id="title" value={title} onChange={e => setTitle(e.target.value)} maxLength={90} placeholder={ui.titlePlaceholder} required />
             <small className="count">{title.length}/90</small>
-            <label className="field-title" htmlFor="description">What happened? <i>*</i><small>Share details that will help staff locate and understand the issue.</small></label>
-            <textarea id="description" value={description} onChange={e => setDescription(e.target.value)} maxLength={1000} rows={5} placeholder="Describe what you noticed, when it started, or who may be affected..." required />
+            <label className="field-title" htmlFor="description">{ui.description} <i>*</i><small>{ui.descriptionHelp}</small></label>
+            <textarea id="description" value={description} onChange={e => setDescription(e.target.value)} maxLength={1000} rows={5} placeholder={ui.descriptionPlaceholder} required />
             <small className="count">{description.length}/1000</small>
-            <div className="form-heading location-heading"><b>02</b><span><strong>Where is it happening?</strong><small>A street, area, or nearby landmark is enough to get started.</small></span></div>
-            <label className="field-title" htmlFor="place">Area or nearby landmark <i>*</i></label>
-            <input id="place" value={place} onChange={e => setPlace(e.target.value)} maxLength={180} placeholder="Street, neighborhood, or a nearby place" required />
-            <label className="field-title" htmlFor="issue-photo">Issue photo <small>Optional · JPEG, PNG, or WebP · maximum 5 MB</small></label><input id="issue-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0]||null;if(f&&f.size>5*1024*1024){setPhotoFile(null);setPhotoMessage("Choose an image no larger than 5 MB.");e.target.value="";}else{setPhotoFile(f);setPhotoMessage(f?`${f.name} selected`:"");}}}/> {photoMessage && <small className="photo-feedback" role="status">{photoMessage}</small>}
-            <button type="button" className="secondary triage-button" onClick={checkReport} disabled={triageBusy || !title.trim() || !description.trim() || !place.trim()}>{triageBusy ? "Checking…" : "✳ Check category & similar reports"}</button>{triage && <aside className="triage-result"><b>Suggested category: {categoryLabels[triage.suggested_category]}</b><small>{triage.reason} Confidence: {Math.round(triage.confidence*100)}% (prototype)</small>{triage.possible_duplicate && <small className="duplicate-note">A similar report may already exist nearby. Check before submitting; no other report details are shown.</small>}<button type="button" className="text-button" onClick={()=>setCategory(categories[Object.values(categoryValues).indexOf(triage.suggested_category)] || categories[4])}>Use suggested category</button></aside>}{triageError && <p className="form-error">{triageError}</p>}
-            <div className="geo-tools"><button type="button" className="secondary" onClick={locateReport}>⌖ Add my approximate map pin</button>{coords && <button type="button" className="text-button" onClick={() => {setCoords(null);setGeoMessage("Map pin removed.");}}>Remove pin</button>}<small>{geoMessage || "Optional. Your location is only added if you choose to share it."}</small></div>
-            <label className="field-title" htmlFor="contact">Email or phone for follow-up <small>Optional. Stored separately and kept out of public tracking details.</small></label>
-            <input id="contact" value={contact} onChange={e => setContact(e.target.value)} maxLength={180} placeholder="Only if you would like a direct reply" />
-            <aside className="demo-note"><b>✳</b><span><strong>Local portfolio prototype:</strong> Your report is saved in the local CivicLens database. This is not an official city service and is not for emergencies.</span></aside>
-            {submitError && <p className="form-error" role="alert">{submitError}</p>}<button className="primary submit" type="submit" disabled={isSubmitting || !!submission}>{isSubmitting ? "Submitting…" : submission ? "Report submitted" : "Submit report"} <span>→</span></button>
-            <small className="disclaimer">♧ &nbsp; Please do not use this service for emergencies.</small>
+            <div className="form-heading location-heading"><b>02</b><span><strong>{ui.where}</strong><small>{ui.whereHelp}</small></span></div>
+            <label className="field-title" htmlFor="place">{ui.location} <i>*</i></label>
+            <input id="place" value={place} onChange={e => setPlace(e.target.value)} maxLength={180} placeholder={ui.placePlaceholder} required />
+            <label className="field-title" htmlFor="issue-photo">{ui.photo} <small>{ui.photoHelp}</small></label><input id="issue-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const f=e.target.files?.[0]||null;if(f&&f.size>5*1024*1024){setPhotoFile(null);setPhotoMessage(ui.photoTooLarge);e.target.value="";}else{setPhotoFile(f);setPhotoMessage(f?`${f.name} selected`:"");}}}/> {photoMessage && <small className="photo-feedback" role="status">{photoMessage}</small>}
+            <label className="consent-row"><input type="checkbox" checked={triageUseAi} onChange={e=>setTriageUseAi(e.target.checked)}/><span>{ui.aiConsent}</span></label><button type="button" className="secondary triage-button" onClick={checkReport} disabled={triageBusy || !title.trim() || !description.trim() || !place.trim()}>{triageBusy ? ui.triageBusy : `✳ ${ui.checkReport}`}</button>{triage && <aside className="triage-result"><b>{ui.suggested} {categoryText[language][triage.suggested_category]}</b><small>{triage.reason} {triage.method === "ai" ? ui.reviewSuggestion : `${ui.rulesEstimate}: ${Math.round(triage.confidence*100)}% (prototype)`}</small>{triage.possible_duplicate && <small className="duplicate-note">{ui.possibleDuplicate}</small>}<button type="button" className="text-button" onClick={()=>setCategory(categories[Object.values(categoryValues).indexOf(triage.suggested_category)] || categories[4])}>{ui.useSuggestion}</button></aside>}{triageError && <p className="form-error">{triageError}</p>}
+            <div className="geo-tools"><button type="button" className="secondary" onClick={locateReport}>⌖ {ui.geoAdd}</button>{coords && <button type="button" className="text-button" onClick={() => {setCoords(null);setGeoMessage(ui.removePinFeedback);}}>{ui.geoRemove}</button>}<small>{geoMessage || ui.geoPrivacy}</small></div>
+            <label className="field-title" htmlFor="contact">{ui.contact} <small>{ui.contactHelp}</small></label>
+            <input id="contact" value={contact} onChange={e => setContact(e.target.value)} maxLength={180} placeholder={ui.replyPlaceholder} />
+            <aside className="demo-note"><b>✳</b><span><strong>{ui.prototypeNote.split(":")[0]}:</strong> {ui.prototypeNote.split(":")[1]}</span></aside>
+            {submitError && <p className="form-error" role="alert">{submitError}</p>}<button className="primary submit" type="submit" disabled={isSubmitting || !!submission}>{isSubmitting ? ui.submitting : submission ? ui.submitted : ui.submit} <span>→</span></button>
+            <small className="disclaimer">♧ &nbsp; {ui.emergency}</small>
           </form>
-          {submission && <article className="result submission-success" role="status" aria-live="polite"><small>REPORT RECEIVED · SAVE THIS PRIVATE CODE</small><h2>Thank you for helping your city.</h2><p>{submission.message}</p>{photoMessage && <p className="photo-feedback" role="status">{photoMessage}</p>}<div className="submission-details"><span><small>REFERENCE NUMBER</small><b>{submission.reference_code}</b></span><span><small>ISSUE</small><b>{submission.title}</b></span><span><small>AREA</small><b>{submission.place}</b></span></div><div className="private-code"><span><small>PRIVATE TRACKING CODE · SAVE IT NOW</small><b>{submission.tracking_code}</b></span><button onClick={copyTrackingCode} type="button">Copy code</button></div><p className="copy-feedback" aria-live="polite">{copyFeedback || "This code is shown only once. Save it somewhere private before leaving this page."}</p><button className="primary" onClick={() => navigate("track")} type="button">Continue to tracking <span>→</span></button></article>}
+          {submission && <article className="result submission-success" role="status" aria-live="polite"><small>{ui.reportReceived.toUpperCase()} · {ui.saveCode.toUpperCase()}</small><h2>{ui.reportReceived}</h2><p>{submission.message}</p>{photoMessage && <p className="photo-feedback" role="status">{photoMessage}</p>}<div className="submission-details"><span><small>{ui.reference.toUpperCase()}</small><b>{submission.reference_code}</b></span><span><small>{ui.issue}</small><b>{submission.title}</b></span><span><small>{ui.area}</small><b>{submission.place}</b></span></div><div className="private-code"><span><small>{ui.privateCode.toUpperCase()} · SAVE IT NOW</small><b>{submission.tracking_code}</b></span><button onClick={copyTrackingCode} type="button">{ui.copyCode}</button></div><p className="copy-feedback" aria-live="polite">{copyFeedback || ui.codeOnce}</p><button className="primary" onClick={() => navigate("track")} type="button">{ui.continueTrack} <span>→</span></button></article>}
         </section>}
 
         {page === "track" && <section className="page track-page">
-          <button className="back" onClick={() => navigate("home")}>← &nbsp; Back to explore</button>
-          <div className="page-title"><small>CITIZEN SERVICES　/　REPORT STATUS</small><h1>Good things take<br /><em>follow-through.</em></h1><p>Enter the reference number and private tracking code you received after submitting a report.</p></div>
+          <button className="back" onClick={() => navigate("home")}>← &nbsp; {ui.back}</button>
+          <div className="page-title"><small>{ui.trackEyebrow}</small><h1>{ui.trackTitle}<br /><em>{ui.trackAccent}</em></h1><p>{ui.trackIntro}</p></div>
           <div className="track-layout">
             <form className="form-card track-form" onSubmit={findReport}>
-              <div className="form-heading"><b>⌕</b><span><strong>Find your report</strong><small>Both details are needed to protect your report.</small></span></div>
-              <label className="field-title" htmlFor="reference">Reference number</label>
-              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder="e.g. CL-2026-123456" required />
-              <label className="field-title" htmlFor="code">Private tracking code</label>
-              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder="Private code shown after submission" autoComplete="off" required />
-              <button className="primary submit" type="submit" disabled={isTracking}>{isTracking ? "Checking…" : "View report status"} <span>→</span></button>{trackingError && <p className="form-error" role="alert">{trackingError}</p>}
-              <small className="disclaimer">♧ &nbsp; Your report details remain private.</small>
+              <div className="form-heading"><b>⌕</b><span><strong>{ui.findReport}</strong><small>{ui.privateHelp}</small></span></div>
+              <label className="field-title" htmlFor="reference">{ui.reference}</label>
+              <input id="reference" value={reference} onChange={e => { setReference(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder={ui.trackReferencePlaceholder} required />
+              <label className="field-title" htmlFor="code">{ui.privateCode}</label>
+              <input id="code" value={privateCode} onChange={e => { setPrivateCode(e.target.value); setLookup(false); setTrackedReport(null); setTrackingError(""); if(trackedPhotoUrl) URL.revokeObjectURL(trackedPhotoUrl); setTrackedPhotoUrl(""); }} placeholder={ui.trackCodePlaceholder} autoComplete="off" required />
+              <button className="primary submit" type="submit" disabled={isTracking}>{isTracking ? ui.triageBusy : ui.viewStatus} <span>→</span></button>{trackingError && <p className="form-error" role="alert">{trackingError}</p>}
+              <small className="disclaimer">♧ &nbsp; {ui.privateHelpShort}</small>
             </form>
-            <aside className="track-help"><b>♧</b><small>PRIVATE BY DESIGN</small><h2>Your report is yours to follow.</h2><p>Both the reference number and private code are needed so your report cannot be opened with the number alone.</p></aside>
+            <aside className="track-help"><b>♧</b><small>{ui.privateByDesign}</small><h2>{ui.yourReport}</h2><p>{ui.reportPrivate}</p></aside>
           </div>
-          {lookup && trackedReport && <article className="result tracking-result" role="status"><div><small>PRIVATE REPORT · {statusLabels[trackedReport.status].toUpperCase()}</small><h2>{trackedReport.title}</h2><p>{trackedReport.location_text} · {categoryLabels[trackedReport.category]}</p></div><strong className="status">● {statusLabels[trackedReport.status]}</strong><hr/><small>REFERENCE NUMBER</small><b>{trackedReport.reference_code}</b><p>{trackedReport.description}</p><div className="timeline"><h3>Status timeline</h3>{trackedReport.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div></article>}</section>}
+          {lookup && trackedReport && <article className="result tracking-result" role="status"><div><small>{ui.privateReport.toUpperCase()} · {statusText[language][trackedReport.status].toUpperCase()}</small><h2>{trackedReport.title}</h2><p>{trackedReport.location_text} · {categoryText[language][trackedReport.category]}</p></div><strong className="status">● {statusText[language][trackedReport.status]}</strong><hr/><small>{ui.reference.toUpperCase()}</small><b>{trackedReport.reference_code}</b><p>{trackedReport.description}</p><div className="timeline"><h3>{ui.timeline}</h3>{trackedReport.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusText[language][event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div></article>}</section>}
         {page === "admin" && <section className="page admin-page">
-          <div className="admin-heading"><div><small>STAFF WORKSPACE · PROTECTED</small><h1>Review city reports.</h1><p>Help residents follow progress with clear, public updates.</p></div>{adminUser && <div className="admin-account"><span>Signed in as <b>{adminUser}</b></span><button className="secondary" onClick={adminLogout}>Sign out</button></div>}</div>
+          <div className="admin-heading"><div><small>{ui.staffWorkspace}</small><h1>{ui.adminTitle}</h1><p>{ui.adminIntro}</p></div>{adminUser && <div className="admin-account"><span>{ui.signedIn} <b>{adminUser}</b></span><button className="secondary" onClick={adminLogout}>{ui.signOut}</button></div>}</div>
           {adminError && <p className="form-error" role="alert">{adminError}</p>}
-          {!adminUser ? <form className="form-card admin-login" onSubmit={adminLogin}><div className="form-heading"><b>↗</b><span><strong>Staff sign in</strong><small>Staff accounts are created locally by the project administrator.</small></span></div><label className="field-title" htmlFor="admin-email">Work email</label><input id="admin-email" type="email" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} autoComplete="username" required/><label className="field-title" htmlFor="admin-password">Password</label><input id="admin-password" type="password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} autoComplete="current-password" required/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Signing in…" : "Sign in"} <span>→</span></button><small className="disclaimer">Protected local portfolio workspace. No public staff registration.</small></form> : <>
-            {analytics && <section className="analytics-panel"><div className="section-head"><div><small>LIVE CIVIC DATA · STAFF ONLY</small><h2>City issue overview</h2></div><span className="live-indicator">● Updated from reports</span></div><div className="analytics-cards"><article><small>Total reports</small><strong>{analytics.total}</strong></article><article><small>Open</small><strong>{analytics.open}</strong></article><article><small>Resolved</small><strong>{analytics.resolved}</strong></article><article><small>Resolution rate</small><strong>{analytics.resolution_rate}%</strong></article></div><div className="analytics-grid"><div className="analytics-map"><h3>Reported locations <small>{analytics.map_points.length} shared pins</small></h3><svg viewBox="0 0 600 320" role="img" aria-label="Staff-only map plot of reports where residents shared a location"><rect width="600" height="320" rx="12" fill="#eef3e9"/><path d="M-20 80L620 220M80-20L210 340M440-20L340 340M-10 270L610 70M270-20L370 340" stroke="white" strokeWidth="18"/><path d="M-20 80L620 220M80-20L210 340M440-20L340 340M-10 270L610 70M270-20L370 340" stroke="#d9e3d3" strokeWidth="2"/>{analytics.map_points.map(point => { const x=Math.max(16,Math.min(584,(point.longitude-72.45)*2200)); const y=Math.max(16,Math.min(304,(23.11-point.latitude)*1800)); return <g key={point.id}><title>{point.title} · {point.status}</title><circle cx={x} cy={y} r="13" fill="#d9e8d3"/><circle cx={x} cy={y} r="7" fill={point.status === "resolved" || point.status === "closed" ? "#739a72" : "#c18a4c"}/></g>;})}<text x="24" y="294" fill="#708271" fontSize="11">AHMEDABAD · OPT-IN LOCATIONS</text></svg><p>Only coordinates residents explicitly choose to share appear here. Pins are visible to staff only.</p></div><div className="category-analytics"><h3>Reports by category</h3>{Object.entries(analytics.by_category).map(([key,value])=><div className="category-bar" key={key}><span>{categoryLabels[key as Category] || key}</span><b>{value}</b><i><em style={{width:`${Math.max(2,analytics.total ? value/analytics.total*100 : 0)}%`}}/></i></div>)}</div></div></section>}
-            <div className="admin-toolbar"><label>Review queue <select value={adminFilter} onChange={e => setAdminFilter(e.target.value as ComplaintStatus | "all")}><option value="submitted">Submitted</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="all">All reports</option></select></label><span>{adminQueue.length} shown · newest first</span></div>
-            <div className="admin-layout"><section className="admin-queue" aria-label="Complaint review queue">{adminQueue.map(item => <button className={selectedAdmin?.id === item.id ? "admin-row selected" : "admin-row"} key={item.id} onClick={() => openAdminComplaint(item)}><span><b>{item.title}</b><small>{item.reference_code} · {item.location_text}</small></span><em>{statusLabels[item.status]}</em></button>)}{!adminQueue.length && <div className="admin-empty"><b>No reports in this view.</b><small>Try another status filter.</small></div>}</section>
-              {selectedAdmin ? <article className="admin-detail"><div className="admin-detail-head"><div><small>{selectedAdmin.reference_code} · {categoryLabels[selectedAdmin.category]}</small><h2>{selectedAdmin.title}</h2><p>{selectedAdmin.location_text}</p></div><b className="admin-status">{statusLabels[selectedAdmin.status]}</b></div><p className="admin-description">{selectedAdmin.description}</p>{selectedAdmin.has_photo && <img className="report-photo" src={`${API_BASE}/api/v1/admin/complaints/${selectedAdmin.id}/photo`} alt="Photo submitted with this report"/>}<div className="admin-contact"><small>FOLLOW-UP CONTACT · STAFF ONLY</small><b>{selectedAdmin.contact_value || "None provided"}</b>{selectedAdmin.contact_type && <small>{selectedAdmin.contact_type}</small>}</div><div className="timeline"><h3>Public timeline</h3>{selectedAdmin.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusLabels[event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div>{nextStatuses[selectedAdmin.status].length ? <form className="admin-update" onSubmit={saveAdminStatus}><h3>Post a status update</h3><label className="field-title" htmlFor="next-status">New status</label><select id="next-status" value={adminNextStatus} onChange={e => setAdminNextStatus(e.target.value as ComplaintStatus)}>{nextStatuses[selectedAdmin.status].map(value=><option key={value} value={value}>{statusLabels[value]}</option>)}</select><label className="field-title" htmlFor="public-update">Message for the resident</label><textarea id="public-update" value={adminMessage} onChange={e => setAdminMessage(e.target.value)} maxLength={500} minLength={5} rows={3} required placeholder="Explain what the resident can expect next."/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? "Saving…" : "Save public update"} <span>→</span></button></form> : <p className="disclaimer">This report is closed; no further status change is available.</p>}</article> : <aside className="admin-detail admin-empty"><b>Select a report to review.</b><small>Its contact details and public timeline will appear here.</small></aside>}</div>
+          {!adminUser ? <form className="form-card admin-login" onSubmit={adminLogin}><div className="form-heading"><b>↗</b><span><strong>Staff sign in</strong><small>{ui.loginHint}</small></span></div><label className="field-title" htmlFor="admin-email">{ui.workEmail}</label><input id="admin-email" type="email" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} autoComplete="username" required/><label className="field-title" htmlFor="admin-password">{ui.password}</label><input id="admin-password" type="password" value={adminPassword} onChange={e => setAdminPassword(e.target.value)} autoComplete="current-password" required/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? ui.triageBusy : ui.signIn} <span>→</span></button><small className="disclaimer">{ui.localWorkspace}</small></form> : <>
+            {analytics && <section className="analytics-panel"><div className="section-head"><div><small>LIVE CIVIC DATA · STAFF ONLY</small><h2>{ui.cityOverview}</h2></div><span className="live-indicator">● {ui.updatedFromReports}</span></div><div className="analytics-cards"><article><small>{ui.totalReports}</small><strong>{analytics.total}</strong></article><article><small>{ui.openReports}</small><strong>{analytics.open}</strong></article><article><small>{ui.resolved}</small><strong>{analytics.resolved}</strong></article><article><small>{ui.resolutionRate}</small><strong>{analytics.resolution_rate}%</strong></article></div><div className="analytics-grid"><div className="analytics-map"><h3>{ui.reportedLocations} <small>{analytics.map_points.length} {ui.sharedPins}</small></h3><div className="analytics-map-canvas"><MapContainer center={[23.0225,72.5714]} zoom={12} scrollWheelZoom={false} aria-label="Interactive Ahmedabad complaint map"><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' url={import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png"}/>{analytics.map_points.map(point=><CircleMarker key={point.id} center={[point.latitude,point.longitude]} radius={8} pathOptions={{color:"#fff",weight:2,fillColor:point.status === "resolved" || point.status === "closed" ? "#739a72" : "#c18a4c",fillOpacity:.92}}><Popup><strong>{point.title}</strong><br/>{point.location_text}<br/>{statusText[language][point.status]} · {categoryText[language][point.category]}</Popup></CircleMarker>)}</MapContainer></div><p>{ui.mapPrivacy} © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">{ui.mapIssue}</a></p></div><div className="category-analytics"><h3>{ui.byCategory}</h3>{Object.entries(analytics.by_category).map(([key,value])=><div className="category-bar" key={key}><span>{categoryText[language][key] || key}</span><b>{value}</b><i><em style={{width:`${Math.max(2,analytics.total ? value/analytics.total*100 : 0)}%`}}/></i></div>)}</div></div></section>}
+            <div className="admin-toolbar"><label>{ui.queue} <select value={adminFilter} onChange={e => setAdminFilter(e.target.value as ComplaintStatus | "all")}><option value="submitted">{ui.statusSubmitted}</option><option value="under_review">{ui.statusReview}</option><option value="in_progress">{ui.statusProgress}</option><option value="resolved">{ui.statusResolved}</option><option value="closed">{ui.statusClosed}</option><option value="all">{ui.allReports}</option></select></label><span>{adminQueue.length} {ui.shownNewest}</span></div>
+            <div className="admin-layout"><section className="admin-queue" aria-label={ui.staffReviewQueue}>{adminQueue.map(item => <button className={selectedAdmin?.id === item.id ? "admin-row selected" : "admin-row"} key={item.id} onClick={() => openAdminComplaint(item)}><span><b>{item.title}</b><small>{item.reference_code} · {item.location_text}</small></span><em>{statusText[language][item.status]}</em></button>)}{!adminQueue.length && <div className="admin-empty"><b>{ui.noReports}</b><small>{ui.tryFilter}</small></div>}</section>
+              {selectedAdmin ? <article className="admin-detail"><div className="admin-detail-head"><div><small>{selectedAdmin.reference_code} · {categoryText[language][selectedAdmin.category]}</small><h2>{selectedAdmin.title}</h2><p>{selectedAdmin.location_text}</p></div><b className="admin-status">{statusText[language][selectedAdmin.status]}</b></div><p className="admin-description">{selectedAdmin.description}</p>{selectedAdmin.has_photo && <img className="report-photo" src={`${API_BASE}/api/v1/admin/complaints/${selectedAdmin.id}/photo`} alt={ui.photoAlt}/>}<div className="admin-contact"><small>{ui.staffOnlyContact}</small><b>{selectedAdmin.contact_value || ui.noneProvided}</b>{selectedAdmin.contact_type && <small>{selectedAdmin.contact_type}</small>}</div><div className="timeline"><h3>{ui.publicTimeline}</h3>{selectedAdmin.timeline.map((event,index)=><div className="timeline-item" key={`${event.to_status}-${event.created_at}-${index}`}><i/><span><b>{statusText[language][event.to_status]}</b><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.public_message}</p></span></div>)}</div>{nextStatuses[selectedAdmin.status].length ? <form className="admin-update" onSubmit={saveAdminStatus}><h3>{ui.postStatus}</h3><label className="field-title" htmlFor="next-status">{ui.newStatus}</label><select id="next-status" value={adminNextStatus} onChange={e => setAdminNextStatus(e.target.value as ComplaintStatus)}>{nextStatuses[selectedAdmin.status].map(value=><option key={value} value={value}>{statusText[language][value]}</option>)}</select><label className="field-title" htmlFor="public-update">{ui.residentMessage}</label><textarea id="public-update" value={adminMessage} onChange={e => setAdminMessage(e.target.value)} maxLength={500} minLength={5} rows={3} required placeholder={ui.statusPlaceholder}/><button className="primary submit" type="submit" disabled={adminBusy}>{adminBusy ? ui.saving : ui.saveUpdate} <span>→</span></button></form> : <p className="disclaimer">{ui.reportClosed}</p>}</article> : <aside className="admin-detail admin-empty"><b>{ui.selectReport}</b><small>{ui.contactTimeline}</small></aside>}</div>
           </>}
         </section>}      </main>
-      <div className="assistant-wrap"><button className="assistant-launch" onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen}>✳ <span>{language === "hi" ? "सहायक" : language === "gu" ? "સહાયક" : "City guide"}</span></button>{assistantOpen && <section className="assistant-card"><div><b>CivicLens Guide</b><button onClick={() => setAssistantOpen(false)} aria-label="Close guide">×</button></div><p>{language === "hi" ? "रिपोर्ट, स्थिति या सेवाओं के बारे में पूछें।" : language === "gu" ? "રિપોર્ટ, સ્થિતિ અથવા સેવાઓ વિશે પૂછો." : "Ask about reporting, tracking, or city services."}</p>{assistantAnswer && <blockquote>{assistantAnswer}</blockquote>}<form onSubmit={answerAssistant}><input value={assistantQuestion} onChange={e=>setAssistantQuestion(e.target.value)} placeholder={language === "hi" ? "अपना सवाल लिखें" : language === "gu" ? "તમારો પ્રશ્ન લખો" : "Type your question"} required/><button className="primary" type="submit">→</button></form><small>Multilingual FAQ prototype · EN / ગુજરાતી / हिन्दी</small></section>}</div>
+      <div className="assistant-wrap"><button className="assistant-launch" onClick={() => setAssistantOpen(!assistantOpen)} aria-expanded={assistantOpen}>✳ <span>{language === "hi" ? "सहायक" : language === "gu" ? "સહાયક" : "City guide"}</span></button>{assistantOpen && <section className="assistant-card"><div><b>CivicLens Guide</b><button onClick={() => setAssistantOpen(false)} aria-label="Close guide">×</button></div><p>{language === "hi" ? "रिपोर्ट, स्थिति या सेवाओं के बारे में पूछें।" : language === "gu" ? "રિપોર્ટ, સ્થિતિ અથવા સેવાઓ વિશે પૂછો." : "Ask about reporting, tracking, or city services."}</p>{assistantAnswer && <blockquote>{assistantAnswer}</blockquote>}<form onSubmit={answerAssistant}><input value={assistantQuestion} onChange={e=>setAssistantQuestion(e.target.value)} maxLength={500} placeholder={ui.typeQuestion} required/><button className="primary" type="submit" disabled={assistantBusy}>{assistantBusy ? "…" : "→"}</button></form><label className="consent-row assistant-consent"><input type="checkbox" checked={assistantUseAi} onChange={e=>setAssistantUseAi(e.target.checked)}/><span>{ui.openaiConsent}</span></label>{assistantMode && <small className="assistant-mode">{assistantMode === "ai" ? ui.aiResponse : ui.localFaq}</small>}<small>English · ગુજરાતી · हिन्दी</small></section>}</div>
 
-      <footer className="footer"><b>CivicLens</b><span>A clearer path between citizens and city services.</span><small>EN　 ગુજરાતી　 हिन्दी　 ·　 Portfolio prototype</small></footer>
+      <footer className="footer"><b>CivicLens</b><span>{ui.footer}</span><small>EN　 ગુજરાતી　 हिन्दी　 ·　 Portfolio prototype</small></footer>
     </div>
   );
 }

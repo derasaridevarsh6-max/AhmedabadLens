@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import unittest
 import uuid
+from unittest.mock import patch
 from io import BytesIO
 
 from PIL import Image
@@ -27,6 +28,7 @@ from app.security import hash_password, read_session_token, verify_password
 from app.services.complaints import create_complaint, find_tracked_complaint
 from app.services.triage import triage_report
 from app.services.photos import sanitize_image
+from app.services.ai import generate_text
 from app.settings import settings
 
 
@@ -47,6 +49,15 @@ class SecurityUnitTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             sanitize_image(b"not an image")
         self.assertEqual(error.exception.status_code, 415)
+
+    def test_openai_responses_use_non_stored_requests(self) -> None:
+        with patch.object(settings, "openai_api_key", "fake-key-for-test"), patch("app.services.ai.OpenAI") as client_class:
+            client_class.return_value.responses.create.return_value.output_text = "Hello from a mocked model."
+            answer = generate_text(instructions="Be concise.", user_text="Hello", max_output_tokens=20)
+        self.assertEqual(answer, "Hello from a mocked model.")
+        call = client_class.return_value.responses.create.call_args.kwargs
+        self.assertFalse(call["store"])
+        self.assertEqual(call["max_output_tokens"], 20)
 
     def test_password_hash_is_salted_and_verifiable(self) -> None:
         first = hash_password("a-long-local-admin-password")
@@ -142,6 +153,15 @@ class DatabaseWorkflowTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             view_tracked_photo(ComplaintTrackRequest(reference_code=complaint.reference_code, tracking_code=secret + "x"), Response(), self.session)
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_ai_triage_sends_only_consenting_text_not_location(self) -> None:
+        request = ComplaintTriageRequest(title="Drain overflow", description="A storm drain is overflowing.",
+            location_text="Private house number 123", use_ai=True)
+        with patch("app.services.triage.generate_text", return_value="water_drainage") as model:
+            result = triage_report(self.session, request)
+        self.assertEqual(result.method, "ai")
+        self.assertEqual(result.suggested_category, "water_drainage")
+        self.assertNotIn("Private house number", model.call_args.kwargs["user_text"])
 
     def test_triage_suggests_category_and_anonymously_flags_duplicate(self) -> None:
         previous, _ = create_complaint(self.session, self.make_request())

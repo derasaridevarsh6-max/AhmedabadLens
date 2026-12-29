@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     admin_session_secret: str | None = None
     admin_cookie_secure: bool = False
     admin_session_ttl_seconds: int = 14400
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-6.2-astra"
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",

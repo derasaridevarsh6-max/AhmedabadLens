@@ -21,7 +21,7 @@ This is a portfolio prototype, not an official municipal service. The map is a s
 - Backend: Python + FastAPI
 - Database: PostgreSQL; optional coordinates are stored for staff map views
 
-See docs/MVP_SPEC.md, docs/BACKEND_DESIGN.md, and docs/DEVELOPMENT_LOG.md for scope and decisions.
+See docs/MVP_SPEC.md, docs/BACKEND_DESIGN.md, docs/DEVELOPMENT_LOG.md, and docs/PORTFOLIO_DEMO.md for scope, decisions, and a demo path.
 
 ## Run the frontend
 
@@ -70,3 +70,23 @@ From the repository root:
     .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
 The database workflow checks use outer transactions and roll back their records after each test.
+
+
+## Production-style deployment package
+
+The repository includes Docker Compose, a private PostgreSQL network/volume, an Nginx static frontend/API proxy, database migrations at API startup, and GitHub Actions CI. The Compose web port binds to localhost only so a TLS reverse proxy can terminate HTTPS in front of it.
+
+1. Install Docker Desktop on Windows and start it.
+2. Copy `.env.production.example` to `.env.production`; generate strong, unique values for the database password and admin signing secret. Add an OpenAI API key only if you want the hosted AI option. Never put secrets in the Vite environment or Git.
+3. Run `docker compose --env-file .env.production up --build -d` and open `http://localhost:8080`. For internet access, point a domain and HTTPS reverse proxy at `127.0.0.1:8080`; do not expose PostgreSQL or the API container directly.
+4. Create the initial staff user inside the API container: `docker compose --env-file .env.production exec api python -m app.cli create-admin`.
+
+For production, use managed secret storage, automated database backups, a hosted tile provider with an SLA or self-hosted tiles, private object storage for photos, and shared rate limiting. The default OpenStreetMap tile service is best-effort and has its own usage limits; attribution is visible on CivicLens maps. Check the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+## Optional model-backed AI
+
+Add `OPENAI_API_KEY` to the **backend** environment only. A citizen must separately opt in in the chatbot or category-check control before text is sent to OpenAI. Chat sends only that question; category checking sends only title and description, never location, contact data, or a photo. The Responses API call sets `store=false`; local FAQ and rules remain available when no key is configured. Model use may incur provider charges. See the [OpenAI Responses API reference](https://developers.openai.com/api/reference/python/resources/responses/methods/create).
+
+## GitHub portfolio setup
+
+A CI workflow runs the PostgreSQL-backed API suite and frontend production build on pushes and pull requests. This checkout currently has no Git remote configured, so publishing needs a GitHub repository and remote URL before `git push` can run.

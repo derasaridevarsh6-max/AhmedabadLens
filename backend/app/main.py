@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import engine
 from app.routers.admin import router as admin_router
+from app.routers.assistant import router as assistant_router
 from app.routers.complaints import router as complaints_router
 from app.settings import settings
 
@@ -22,6 +23,7 @@ app.add_middleware(
 )
 app.include_router(complaints_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
+app.include_router(assistant_router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["health"])
